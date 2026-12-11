@@ -49,6 +49,11 @@ Fonctionnalités
 premier lancement, modifiable dans Mon profil). Chaque équipe a son salon vocal.
 Les Admins ont une couleur arc-en-ciel et un salon vocal Admin que les autres
 équipes ne voient pas.
+Photo de profil (premier lancement ou Mon profil) : 10 avatars au choix, ou ta
+propre image (PNG, JPEG, GIF, WebP) recadrée dans un cercle à l'import. Elle
+remplace l'initiale de ton pseudo chez tout le monde. Avatars par défaut créés
+à partir des emojis Fluent de Microsoft (licence MIT, voir
+wwwroot\img\avatars\LICENCE.txt).
 Salons vocaux : création avec +, clic droit pour renommer, supprimer ou
 réserver le salon à son équipe (cadenas). Glisser-déposer un joueur sur un
 salon pour l'y déplacer. Au lancement, tout le monde arrive dans Général.

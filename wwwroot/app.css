@@ -106,6 +106,30 @@ svg { display: block; flex-shrink: 0; }
   background: var(--green); border: 3px solid var(--bg-panel);
 }
 .members .status-dot { border-color: var(--bg-side); }
+.av.photo { background: var(--bg-input); }
+.av.photo img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; display: block; pointer-events: none; }
+
+/* ---------- Choix de la photo de profil ---------- */
+.avpick { display: flex; flex-wrap: wrap; gap: 10px; margin: 4px 0 8px; }
+.avopt { width: 52px; height: 52px; border-radius: 50%; cursor: pointer; display: grid; place-items: center; color: #fff; font-weight: 600; font-size: 20px;
+  box-shadow: 0 0 0 2px transparent; transition: box-shadow .08s, transform .08s; overflow: hidden; }
+.avopt img { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
+.avopt:hover { transform: scale(1.06); }
+.avopt.on { box-shadow: 0 0 0 3px var(--bg-panel), 0 0 0 5px var(--accent); }
+.avopt.add { background: var(--bg-rail); color: var(--muted); border: 2px dashed #4e5058; }
+.avopt.add svg { width: 22px; height: 22px; }
+.modal.wz .avopt.on { box-shadow: 0 0 0 3px var(--bg-float), 0 0 0 5px var(--accent); }
+
+/* ---------- Recadrage ---------- */
+#cropper { display: grid; place-items: center; z-index: 65; }
+#cropper.hidden { display: none; }
+.modal.crop { width: 380px; }
+.crop-stage { position: relative; width: 280px; height: 280px; margin: 8px auto 0; overflow: hidden; border-radius: 8px; background: #111214; cursor: grab; touch-action: none; }
+.crop-stage:active { cursor: grabbing; }
+.crop-stage img { position: absolute; left: 0; top: 0; max-width: none; user-select: none; pointer-events: none; }
+.crop-mask { position: absolute; inset: 0; border-radius: 50%; box-shadow: 0 0 0 200px rgba(0,0,0,.62); outline: 2px solid rgba(255,255,255,.85); outline-offset: -2px; pointer-events: none; }
+.crop-zoom { display: flex; align-items: center; gap: 10px; margin-top: 14px; color: var(--muted); font-weight: 700; }
+.crop-zoom input { flex: 1; }
 
 /* ---------- Panneau vocal + utilisateur ---------- */
 .voice-panel { background: var(--bg-panel); border-bottom: 1px solid var(--sep); padding: 8px 8px 8px 12px; display: flex; align-items: center; gap: 8px; }

@@ -20,6 +20,7 @@ public sealed class Peer
     public long AddressSeenTicks;
     public string? Channel;
     public string? Team;
+    public string? Avatar;
     public int SyncPort;
     public bool Muted, Deafened, Ns;
     public double TxMs;
@@ -50,6 +51,7 @@ public sealed class VoiceEngine : IDisposable
     private System.Threading.Timer? _timer;
     private readonly PeerStream _selfStream;
     public ChatStore Chat { get; }
+    public AvatarStore Avatars { get; }
     private SyncServer? _sync;
     private readonly object _syncLock = new();
     private readonly Dictionary<(uint, string), string> _syncedDigest = new();
@@ -72,7 +74,7 @@ public sealed class VoiceEngine : IDisposable
     public event Action<string, List<ChatMessage>>? ChatSynced;
     public event Action<string>? ImageReady;
     /// <summary>Un joueur vient d'entrer dans mon salon vocal (nom, couleur, nom du salon).</summary>
-    public event Action<string, string, string>? PeerJoinedMyChannel;
+    public event Action<uint, string, string, string>? PeerJoinedMyChannel;
     /// <summary>Un joueur vient de quitter mon salon vocal (ou d'éteindre l'appli).</summary>
     public event Action<string>? PeerLeftMyChannel;
     /// <summary>Quelqu'un nous a déplacé (nom de l'auteur, nom du salon).</summary>
@@ -142,6 +144,8 @@ public sealed class VoiceEngine : IDisposable
         var dir = Path.GetDirectoryName(Settings.FilePath)!;
         var file = Path.GetFileNameWithoutExtension(Settings.FilePath);
         Chat = new ChatStore(Path.Combine(dir, file == "settings" ? "chat" : "chat-" + file[9..]));
+        Avatars = new AvatarStore(Path.Combine(dir, file == "settings" ? "avatars" : "avatars-" + file[9..]));
+        if (Settings.Avatar != null && !AvatarStore.IsDefault(Settings.Avatar) && !Avatars.Has(Settings.Avatar)) Settings.Avatar = null;
     }
 
     public void Start()
@@ -494,13 +498,17 @@ public sealed class VoiceEngine : IDisposable
                 if (p.LastSeenTicks != 0 && ch != null && ch == Channel)
                 {
                     string who = b.Name, color = b.Color, chName = Settings.VoiceChannels.FirstOrDefault(c => c.Id == ch)?.Name ?? "";
-                    ThreadPool.QueueUserWorkItem(_ => PeerJoinedMyChannel?.Invoke(who, color, chName));
+                    uint pid = p.Id;
+                    ThreadPool.QueueUserWorkItem(_ => PeerJoinedMyChannel?.Invoke(pid, who, color, chName));
                 }
                 else if (p.Channel != null && p.Channel == Channel) LeftMine(b.Name);
             }
             p.SyncPort = b.Sp;
             string? team = Teams.Get(b.Team)?.Id;
             if (p.Team != team) { p.Team = team; changed = true; }
+            string? av = AvatarStore.IsDefault(b.Av) || AvatarStore.IsValidName(b.Av) ? b.Av : null;
+            if (p.Avatar != av) { p.Avatar = av; changed = true; }
+            if (av != null && !AvatarStore.IsDefault(av) && !Avatars.Has(av)) FetchAvatar(av, SyncEndpoint(p));
             p.Name = b.Name; p.Color = b.Color; p.Channel = ch;
             p.Muted = b.Mute; p.Deafened = b.Deaf; p.TxMs = b.TxMs; p.Codec = b.Codec; p.Ns = b.Ns;
             p.LastSeenTicks = now;
@@ -691,7 +699,8 @@ public sealed class VoiceEngine : IDisposable
             Team = Settings.Team,
             Rooms = AllChannelsCopy(),
             Sp = _sync?.Port ?? 0,
-            Chat = ChatStore.ChannelsFor(Settings.Team).ToDictionary(c => c, c => Chat.Digest(c))
+            Chat = ChatStore.ChannelsFor(Settings.Team).ToDictionary(c => c, c => Chat.Digest(c)),
+            Av = Settings.Avatar
         });
     }
 
@@ -861,12 +870,73 @@ public sealed class VoiceEngine : IDisposable
                     if (!Chat.HasImage(img)) FetchImage(img, SyncEndpoint(peer));
             }
         }
+        else if (req.Op == "av")
+        {
+            // On ne sert que sa propre photo de profil.
+            var name = req.Img;
+            bool ok = name != null && name == Settings.Avatar && Avatars.Has(name);
+            await Frames.Write(s, ok ? await File.ReadAllBytesAsync(Avatars.PathOf(name!), ct) : Array.Empty<byte>(), ct);
+        }
         else if (req.Op == "img")
         {
             var name = req.Img;
             bool ok = ChatStore.IsValidImageName(name) && Chat.HasImage(name!) && Chat.ImageVisibleTo(name!, req.Team);
             await Frames.Write(s, ok ? await File.ReadAllBytesAsync(Chat.ImagePath(name!), ct) : Array.Empty<byte>(), ct);
         }
+    }
+
+    /// <summary>Récupère la photo de profil d'un joueur auprès de son PC (6 essais max).</summary>
+    private void FetchAvatar(string name, IPEndPoint? owner)
+    {
+        if (owner == null) return;
+        string key = "av:" + name;
+        lock (_imgInFlight)
+        {
+            if (_imgAttempts.TryGetValue(key, out var n) && n >= 6) return;
+            if (!_imgInFlight.Add(key)) return;
+            _imgAttempts[key] = n + 1;
+        }
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                using var tcp = await SyncServer.ConnectAsync(owner, cts.Token);
+                var s = tcp.GetStream();
+                await Frames.WriteJson(s, new SyncRequest { Op = "av", Img = name }, cts.Token);
+                var data = await Frames.Read(s, cts.Token);
+                if (data != null && data.Length > 0 && Avatars.StoreReceived(name, data)) Publish();
+            }
+            catch { }
+            finally { lock (_imgInFlight) _imgInFlight.Remove(key); }
+        });
+    }
+
+    /// <summary>Change sa photo de profil : avatar par défaut (d01..d10), image recadrée, ou rien (initiale).</summary>
+    public string? SetAvatar(string? defaultName, byte[]? data)
+    {
+        string? name = null;
+        if (defaultName != null)
+        {
+            if (!AvatarStore.IsDefault(defaultName)) return "Avatar inconnu.";
+            name = defaultName;
+        }
+        else if (data != null)
+        {
+            try { name = Avatars.Save(data); }
+            catch (Exception ex) { return ex.Message; }
+        }
+        Settings.Avatar = name;
+        Settings.Save();
+        Announce();
+        return null;
+    }
+
+    /// <summary>Fichier de la photo de profil d'un joueur (ou de soi), si disponible.</summary>
+    public string? AvatarFileOf(uint id)
+    {
+        if (id == Settings.UserId) return Avatars.FileOf(Settings.Avatar);
+        lock (_lock) return _peers.TryGetValue(id, out var p) ? Avatars.FileOf(p.Avatar) : null;
     }
 
     /// <summary>Récupère une image manquante auprès du PC indiqué, sinon des autres.</summary>
@@ -929,6 +999,7 @@ public sealed class VoiceEngine : IDisposable
             color = p.Color,
             channel = p.Channel,
             team = p.Team,
+            avatar = Avatars.Shown(p.Avatar),
             muted = p.Muted,
             deafened = p.Deafened,
             speaking = p.Channel == Channel && Channel != null && p.Stream.IsSpeaking(now),
@@ -953,6 +1024,7 @@ public sealed class VoiceEngine : IDisposable
                 name = Settings.Name,
                 color = Settings.Color,
                 team = Settings.Team,
+                avatar = Avatars.Shown(Settings.Avatar),
                 channel = Channel,
                 muted = Settings.Muted,
                 deafened = Settings.Deafened,

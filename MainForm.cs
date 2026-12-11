@@ -47,7 +47,7 @@ public sealed class MainForm : Form
         _engine.ChatSynced += (ch, list) => { if (IsHandleCreated) BeginInvoke(() => { Post(new { type = "chatBatch", ch, messages = list }); OnIncomingChat(ch, list); }); };
         _engine.ImageReady += name => { if (IsHandleCreated) BeginInvoke(() => Post(new { type = "image", name })); };
         _engine.PeerLeftMyChannel += _ => _engine.PlayCue("leave");
-        _engine.PeerJoinedMyChannel += (who, color, ch) => { if (IsHandleCreated) BeginInvoke(() => OnPeerJoined(who, color, ch)); };
+        _engine.PeerJoinedMyChannel += (id, who, color, ch) => { if (IsHandleCreated) BeginInvoke(() => OnPeerJoined(id, who, color, ch)); };
         _engine.Moved += (who, ch) => { if (IsHandleCreated) BeginInvoke(() => Post(new { type = "toast", message = $"{who} t'a déplacé dans {ch}" })); };
         Load += async (_, _) => await InitWebAsync();
         _updateTimer.Tick += (_, _) => { if (_engine.Settings.CheckUpdates) _ = BackgroundUpdateAsync(false); };
@@ -83,6 +83,7 @@ public sealed class MainForm : Form
         core.SetVirtualHostNameToFolderMapping(Host, Path.Combine(AppContext.BaseDirectory, "wwwroot"), CoreWebView2HostResourceAccessKind.Deny);
         // Images des salons textuels (cache local).
         core.SetVirtualHostNameToFolderMapping(ImgHost, _engine.Chat.ImageDir, CoreWebView2HostResourceAccessKind.DenyCors);
+        core.SetVirtualHostNameToFolderMapping("av.lanppart.local", _engine.Avatars.Dir, CoreWebView2HostResourceAccessKind.DenyCors);
         // Aucune navigation hors de l'app.
         core.NavigationStarting += (_, a) => { if (!a.Uri.StartsWith($"https://{Host}/")) a.Cancel = true; };
         core.NewWindowRequested += (_, a) => a.Handled = true;
@@ -187,6 +188,20 @@ public sealed class MainForm : Form
                 }
                 case "view": _uiTextView = r.TryGetProperty("ch", out var vch) && vch.ValueKind == JsonValueKind.String ? vch.GetString() : null; break;
                 case "chatStats": PostChatStats(); break;
+                case "avatar":
+                {
+                    string? def = r.TryGetProperty("def", out var dv) && dv.ValueKind == JsonValueKind.String ? dv.GetString() : null;
+                    byte[]? data = null;
+                    if (def == null && r.TryGetProperty("data", out var dd) && dd.ValueKind == JsonValueKind.String)
+                    {
+                        try { data = Convert.FromBase64String(dd.GetString() ?? ""); }
+                        catch { Report("Image illisible."); break; }
+                    }
+                    var err = _engine.SetAvatar(def, data);
+                    Report(err);
+                    Post(new { type = "settings", settings = _engine.Settings });
+                    break;
+                }
                 case "clearChat":
                     _engine.ClearChatCache();
                     Post(new { type = "chats", chats = _engine.ChatHistories() });
@@ -201,7 +216,7 @@ public sealed class MainForm : Form
                     _engine.Settings.NotifySounds = true;
                     _engine.PlayCue(kind);
                     _engine.Settings.NotifySounds = sounds;
-                    if (kind == "join") _notifier.Show("Alex", "a rejoint Général (exemple)", "#3b82f6");
+                    if (kind == "join") _notifier.Show("Alex", "a rejoint Général (exemple)", "#3b82f6", AvatarStore.DefaultPath("d04"));
                     else if (kind == "message") _notifier.Show("Alex", "#général : Exemple de message", "#3b82f6");
                     else if (kind == "admin") _notifier.Show("Max", "#général : Message d'un Admin (exemple)", Teams.RainbowColor);
                     break;
@@ -273,10 +288,10 @@ public sealed class MainForm : Form
     private static string TextChannelName(string ch) =>
         ch == ChatStore.General ? "#général" : "#" + (Teams.Get(ch.StartsWith("team-") ? ch[5..] : null)?.Name.ToLowerInvariant() ?? ch);
 
-    private void OnPeerJoined(string who, string color, string channel)
+    private void OnPeerJoined(uint id, string who, string color, string channel)
     {
         _engine.PlayCue("join");
-        if (_engine.Settings.NotifyJoin && !AppActive) _notifier.Show(who, $"a rejoint {channel}", color);
+        if (_engine.Settings.NotifyJoin && !AppActive) _notifier.Show(who, $"a rejoint {channel}", color, _engine.AvatarFileOf(id));
     }
 
     /// <summary>
@@ -298,7 +313,7 @@ public sealed class MainForm : Form
         if (!_engine.Settings.NotifyChat || active) return;
         var last = others[^1];
         if (others.Count == 1)
-            _notifier.Show(last.Name, $"{TextChannelName(ch)} : {(string.IsNullOrWhiteSpace(last.Text) ? "📷 Image" : last.Text)}", last.Color);
+            _notifier.Show(last.Name, $"{TextChannelName(ch)} : {(string.IsNullOrWhiteSpace(last.Text) ? "📷 Image" : last.Text)}", last.Color, _engine.AvatarFileOf(last.From));
         else
             _notifier.Show($"{others.Count} nouveaux messages", TextChannelName(ch), last.Color);
     }

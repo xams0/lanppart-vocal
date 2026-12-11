@@ -84,6 +84,9 @@ public sealed class Beacon
     public int Sp { get; set; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<string, string>? Chat { get; set; }
+    /// <summary>Photo de profil (nom seulement ; l'image se demande en TCP).</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Av { get; set; }
 }
 
 /// <summary>

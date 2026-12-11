@@ -61,8 +61,22 @@ const RAINBOW = "linear-gradient(135deg,#ff3b3b,#ff9f1a,#ffe11a,#2bd96b,#2b9bff,
 const isRainbow = (c) => String(c || "").toLowerCase() === RAINBOW_HEX;
 const paint = (c) => (isRainbow(c) ? `background:${RAINBOW}` : `background:${esc(c)}`);
 const avStyle = (c) => isRainbow(c) ? `background:${RAINBOW};text-shadow:0 1px 2px rgba(0,0,0,.45);` : `background:${esc(c)};${lum(c) > 0.62 ? "color:#1e1f22;" : ""}${lum(c) < 0.12 ? "outline:1px solid rgba(255,255,255,.35);outline-offset:-1px;" : ""}`;
-const av = (p, size, extra = "") =>
-  `<div class="av s${size} ${extra}" style="${avStyle(p.color)}" data-sp="${p.id}">${initial(p.name)}${extra.includes("dot") ? '<span class="status-dot"></span>' : ""}</div>`;
+const DEFAULT_AVATARS = Array.from({ length: 10 }, (_, i) => "d" + String(i + 1).padStart(2, "0"));
+const isDefaultAvatar = (a) => DEFAULT_AVATARS.includes(a);
+const avatarUrl = (a) => (isDefaultAvatar(a) ? `img/avatars/${a}.jpg` : /^[0-9a-f]{64}\.(jpg|png)$/.test(a || "") ? `https://av.lanppart.local/${a}` : "");
+const av = (p, size, extra = "") => {
+  const url = p.avatar ? avatarUrl(p.avatar) : "";
+  const dot = extra.includes("dot") ? '<span class="status-dot"></span>' : "";
+  if (url) return `<div class="av s${size} photo ${extra}" data-sp="${p.id}"><img src="${esc(url)}" alt="" draggable="false">${dot}</div>`;
+  return `<div class="av s${size} ${extra}" style="${avStyle(p.color)}" data-sp="${p.id}">${initial(p.name)}${dot}</div>`;
+};
+/** Photo actuelle d'un joueur (pour les messages, qui ne gardent que le nom et la couleur). */
+function avatarOf(id) {
+  if (!ST) return null;
+  if (String(ST.self.id) === String(id)) return ST.self.avatar;
+  const p = ST.peers.find((q) => String(q.id) === String(id));
+  return p ? p.avatar : null;
+}
 const fmtMs = (v) => (v < 0 || v == null ? "—" : v < 10 ? v.toFixed(1) + " ms" : Math.round(v) + " ms");
 const latClass = (v) => (v < 0 ? "" : v <= 12 ? "" : v <= 30 ? "mid" : "high");
 
@@ -117,8 +131,8 @@ function avgLatency() {
 function structKey() {
   const s = me();
   return JSON.stringify([
-    view, ST.channels, s.name, s.color, s.channel, s.muted, s.deafened, s.team,
-    ST.peers.map((p) => [p.id, p.name, p.color, p.channel, p.muted, p.deafened, p.localMute, p.team]),
+    view, ST.channels, s.name, s.color, s.channel, s.muted, s.deafened, s.team, s.avatar,
+    ST.peers.map((p) => [p.id, p.name, p.color, p.channel, p.muted, p.deafened, p.localMute, p.team, p.avatar]),
   ]);
 }
 
@@ -267,7 +281,7 @@ function renderMessages() {
     if (cont) {
       h += `<div class="msg cont"><div class="gut">${time}</div><div>${body}</div></div>`;
     } else {
-      h += `<div class="msg"><div class="gut">${av({ id: m.from, name: m.name, color: m.color }, 40)}</div><div><div class="head"><span class="author">${esc(m.name)}</span><span class="time">${day} à ${time}</span></div>${body}</div></div>`;
+      h += `<div class="msg"><div class="gut">${av({ id: m.from, name: m.name, color: m.color, avatar: avatarOf(m.from) }, 40)}</div><div><div class="head"><span class="author">${esc(m.name)}</span><span class="time">${day} à ${time}</span></div>${body}</div></div>`;
     }
     prev = m;
   }
@@ -377,8 +391,9 @@ function tabProfile() {
   return `<h2>Mon profil</h2>
     <div class="field"><h3>Pseudo</h3><input class="textin" id="sName" maxlength="32" value="${esc(S.name)}"><div class="note">Visible par tout le monde sur le réseau local.</div></div>
     <div class="field"><h3>Équipe</h3>${teamPicker(S.team, "data-team")}<div class="note">Changer d'équipe remet ton avatar à la couleur de l'équipe.</div></div>
+    <div class="field"><h3>Photo de profil</h3>${avatarPicker(S.avatar)}<div class="note">Choisis une image ou importe ta photo (recadrage à l'import). Elle remplace l'initiale de ton pseudo chez tout le monde.</div></div>
     <div class="field"><h3>Couleur de l'avatar</h3><div class="swatches">${colors.map((c) => `<div class="sw ${S.color === c ? "on" : ""}" style="${paint(c)}" data-color="${c}"></div>`).join("")}</div></div>
-    <div class="field"><h3>Aperçu</h3><div style="display:flex;align-items:center;gap:12px">${av({ id: "pv", name: S.name, color: S.color }, 80)}<div style="font-size:20px;font-weight:600;color:var(--header)">${esc(S.name)}</div></div></div>`;
+    <div class="field"><h3>Aperçu</h3><div style="display:flex;align-items:center;gap:12px">${av({ id: "pv", name: S.name, color: S.color, avatar: me() ? me().avatar : null }, 80)}<div style="font-size:20px;font-weight:600;color:var(--header)">${esc(S.name)}</div></div></div>`;
 }
 
 function tabText() {
@@ -576,7 +591,95 @@ function updateSettingsDynamic() {
   if (loopBtn) loopBtn.textContent = s.loopback ? "Arrêter le test" : "Vérifions";
 }
 
+/* ---------------- Photo de profil ---------------- */
+function avatarPicker(sel) {
+  const custom = sel && !isDefaultAvatar(sel);
+  return `<div class="avpick">
+    <div class="avopt none ${!sel ? "on" : ""}" data-avatar="" title="Aucune : initiale du pseudo" style="${avStyle(S.color)}">${initial(S.name)}</div>
+    ${DEFAULT_AVATARS.map((a) => `<div class="avopt ${sel === a ? "on" : ""}" data-avatar="${a}"><img src="img/avatars/${a}.jpg" alt="" draggable="false"></div>`).join("")}
+    ${custom ? `<div class="avopt on" title="Ta photo"><img src="${esc(avatarUrl(sel))}" alt="" draggable="false"></div>` : ""}
+    <div class="avopt add" data-act="avatarImport" title="Importer ma photo">${I.plus}</div>
+  </div>`;
+}
+function bindAvatarPicker(root) {
+  root.querySelectorAll("[data-avatar]").forEach((el) => el.addEventListener("click", () => {
+    const a = el.dataset.avatar;
+    send(a ? { cmd: "avatar", def: a } : { cmd: "avatar" });
+    S.avatar = a || null;
+    if (settingsOpen) renderSettings();
+    if (wz) renderWizard();
+  }));
+}
+function importAvatar() {
+  const inp = document.createElement("input");
+  inp.type = "file";
+  inp.accept = "image/png,image/jpeg,image/gif,image/webp";
+  inp.addEventListener("change", () => {
+    const f = inp.files && inp.files[0];
+    if (!f) return;
+    if (!/^image\/(png|jpeg|gif|webp)$/.test(f.type)) return toast("Formats acceptés : PNG, JPEG, GIF, WebP.", true);
+    if (f.size > 20 * 1024 * 1024) return toast("Image trop lourde (20 Mo maximum).", true);
+    openCropper(f);
+  });
+  inp.click();
+}
+/** Fenêtre de recadrage : glisser pour déplacer, molette ou curseur pour zoomer ; export 256×256 JPEG. */
+function openCropper(file) {
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  img.onerror = () => { URL.revokeObjectURL(url); toast("Image illisible.", true); };
+  img.onload = () => {
+    const VIEW = 280, OUT = 256;
+    const base = Math.max(VIEW / img.naturalWidth, VIEW / img.naturalHeight); // l'image couvre tout le cercle
+    let zoom = 1, x = 0, y = 0; // décalage du centre, en px écran
+    let ov = document.getElementById("cropper");
+    if (!ov) { ov = document.createElement("div"); ov.id = "cropper"; ov.className = "overlay dim"; document.body.appendChild(ov); }
+    ov.innerHTML = `<div class="modal crop"><div class="body"><h2>Recadrer ta photo</h2>
+      <p class="dlg-text">Fais glisser l'image pour la placer dans le cercle, zoome avec la molette ou le curseur.</p>
+      <div class="crop-stage" id="cropStage"><img id="cropImg" src="${url}" alt="" draggable="false"><div class="crop-mask"></div></div>
+      <div class="crop-zoom"><span>−</span><input type="range" id="cropZoom" min="1" max="4" step="0.01" value="1"><span>+</span></div></div>
+      <div class="foot"><button class="btn link" id="cropCancel">Annuler</button><button class="btn green" id="cropOk">Enregistrer</button></div></div>`;
+    ov.classList.remove("hidden");
+    const el = $("#cropImg"), stage = $("#cropStage"), zr = $("#cropZoom");
+    const clamp = () => {
+      const w = img.naturalWidth * base * zoom, h = img.naturalHeight * base * zoom;
+      const mx = (w - VIEW) / 2, my = (h - VIEW) / 2;
+      x = Math.max(-mx, Math.min(mx, x)); y = Math.max(-my, Math.min(my, y));
+      el.style.width = w + "px"; el.style.height = h + "px";
+      el.style.transform = `translate(${(VIEW - w) / 2 + x}px, ${(VIEW - h) / 2 + y}px)`;
+    };
+    const setZoom = (z) => { const k = Math.max(1, Math.min(4, z)) / zoom; zoom *= k; x *= k; y *= k; zr.value = zoom; clamp(); };
+    clamp();
+    let drag = null;
+    stage.addEventListener("pointerdown", (e) => { drag = { px: e.clientX, py: e.clientY, x, y }; stage.setPointerCapture(e.pointerId); });
+    stage.addEventListener("pointermove", (e) => { if (!drag) return; x = drag.x + e.clientX - drag.px; y = drag.y + e.clientY - drag.py; clamp(); });
+    stage.addEventListener("pointerup", () => { drag = null; });
+    stage.addEventListener("wheel", (e) => { e.preventDefault(); setZoom(zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1)); }, { passive: false });
+    zr.addEventListener("input", () => setZoom(+zr.value));
+    const close = () => { ov.classList.add("hidden"); ov.innerHTML = ""; URL.revokeObjectURL(url); };
+    $("#cropCancel").addEventListener("click", close);
+    $("#cropOk").addEventListener("click", () => {
+      const scale = base * zoom; // px écran par px image
+      const w = img.naturalWidth * scale, h = img.naturalHeight * scale;
+      const left = (VIEW - w) / 2 + x, top = (VIEW - h) / 2 + y;
+      const c = document.createElement("canvas");
+      c.width = c.height = OUT;
+      const g = c.getContext("2d");
+      g.imageSmoothingQuality = "high";
+      g.fillStyle = "#1e1f22";
+      g.fillRect(0, 0, OUT, OUT);
+      g.drawImage(img, -left / scale, -top / scale, VIEW / scale, VIEW / scale, 0, 0, OUT, OUT);
+      let q = 0.9, data = c.toDataURL("image/jpeg", q);
+      while (data.length > 330000 && q > 0.5) { q -= 0.1; data = c.toDataURL("image/jpeg", q); }
+      send({ cmd: "avatar", data: data.split(",")[1] || "" });
+      close();
+    });
+  };
+  img.src = url;
+}
+
 function bindSettings() {
+  bindAvatarPicker($("#settings"));
   const on = (id, ev, fn) => { const el = $(id); if (el) el.addEventListener(ev, fn); };
   on("#sName", "change", (e) => { setS({ name: e.target.value }); });
   $$("[data-color]").forEach((el) => el.addEventListener("click", () => { setS({ color: el.dataset.color }); renderSettings(); }));
@@ -674,6 +777,8 @@ function renderWizard() {
       <p class="wz-lead">Trois réglages rapides et tu es prêt à parler. Tout reste modifiable ensuite dans les paramètres.</p>
       <label for="wzName">Ton pseudo</label>
       <input class="textin" id="wzName" maxlength="32" value="${esc(wz.name)}">
+      <label style="margin-top:16px">Ta photo de profil</label>
+      ${avatarPicker(S.avatar)}
       <div class="note">Visible par tout le monde sur le réseau local.</div>`;
   } else if (wz.step === 2) {
     body = `<h2>Ton équipe</h2>
@@ -704,6 +809,8 @@ function renderWizard() {
   on("#wzBack", "click", () => wizardGo(wz.step - 1));
   on("#wzDone", "click", finishWizard);
   on("#wzName", "keydown", (e) => { if (e.key === "Enter") wizardGo(2); });
+  on("#wzName", "input", (e) => { wz.name = e.target.value.trim() || wz.name; });
+  bindAvatarPicker($("#welcome"));
   on("#wzIn", "change", (e) => setS({ inputDeviceId: e.target.value || null }));
   on("#wzOut", "change", (e) => setS({ outputDeviceId: e.target.value || null }));
   on("#wzLoop", "click", () => send({ cmd: "loopback", value: !(me() && me().loopback) }));
@@ -895,6 +1002,7 @@ document.addEventListener("click", (e) => {
     case "closeLightbox": closeDialog(); break;
     case "closeDialog": closeDialog(); break;
     case "restartNow": send({ cmd: "restartNow" }); break;
+    case "avatarImport": importAvatar(); break;
     case "updPage": send({ cmd: "openUpdatePage" }); break;
     case "updCheck": send({ cmd: "checkUpdate" }); break;
     case "updDismiss": updDismissed = true; renderUpdateBar(); break;
@@ -939,6 +1047,7 @@ if (host) {
           // Diagnostic : --ui-settings=wizard2 ouvre directement l'étape 2.
           if (/^wizard[1-4]$/.test(m.openSettings || "")) { wz.step = +m.openSettings[6]; if (wz.step === 3) send({ cmd: "devices" }); renderWizard(); }
         } else if (/^chan-/.test(m.openSettings || "")) { view = { type: "text", ch: m.openSettings.slice(5) }; renderAll(); } // diagnostic
+        else if (m.openSettings === "crop") { openSettings("profile"); fetch("img/avatars/d08.jpg").then((r) => r.blob()).then((b) => openCropper(new File([b], "photo.jpg", { type: "image/jpeg" }))); } // diagnostic
         else if (m.openSettings) openSettings(m.openSettings);
         break;
       case "state": if (S) onState(m.state); break;

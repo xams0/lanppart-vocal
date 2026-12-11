@@ -39,6 +39,8 @@ public sealed class AppSettings
 
     /// <summary>Équipe choisie au premier lancement (rouge, vert, bleu, jaune, blanc, noir, rose).</summary>
     public string? Team { get; set; }
+    /// <summary>Photo de profil : d01..d10 (par défaut) ou empreinte.jpg/png (importée), null = initiale.</summary>
+    public string? Avatar { get; set; }
 
     /// <summary>Salons vocaux répliqués sur le réseau (pierres tombales comprises).</summary>
     public List<VoiceChannel> VoiceChannels { get; set; } = new();

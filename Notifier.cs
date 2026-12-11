@@ -14,10 +14,10 @@ internal sealed class Notifier
     private const int MaxVisible = 3;
     private readonly List<Bubble> _open = new();
 
-    public void Show(string title, string text, string color)
+    public void Show(string title, string text, string color, string? photo = null)
     {
         while (_open.Count >= MaxVisible) _open[0].Close();
-        var b = new Bubble(title, text, ParseColor(color), string.Equals(color, Teams.RainbowColor, StringComparison.OrdinalIgnoreCase));
+        var b = new Bubble(title, text, ParseColor(color), string.Equals(color, Teams.RainbowColor, StringComparison.OrdinalIgnoreCase), photo);
         b.FormClosed += (_, _) => { _open.Remove(b); Layout(); };
         _open.Add(b);
         Layout();
@@ -68,7 +68,15 @@ internal sealed class Notifier
             return b;
         }
 
-        public Bubble(string title, string text, Color accent, bool rainbow = false) : this(title, text, accent) => _rainbow = rainbow;
+        private readonly Image? _photo;
+
+        public Bubble(string title, string text, Color accent, bool rainbow = false, string? photo = null) : this(title, text, accent)
+        {
+            _rainbow = rainbow;
+            // Petite image (quelques Ko) lue une fois ; copiée en mémoire pour ne pas verrouiller le fichier.
+            try { if (photo != null && File.Exists(photo)) using (var ms = new MemoryStream(File.ReadAllBytes(photo))) using (var img = Image.FromStream(ms)) _photo = new Bitmap(img); }
+            catch { _photo = null; }
+        }
 
         private Bubble(string title, string text, Color accent)
         {
@@ -115,6 +123,17 @@ internal sealed class Notifier
 
             // Pastille avec l'initiale, à la couleur de la personne (lettre sombre sur couleur claire).
             var av = new Rectangle(16, (H - 40) / 2, 40, 40);
+            if (_photo != null)
+            {
+                using var clip = new GraphicsPath();
+                clip.AddEllipse(av);
+                g.SetClip(clip);
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.DrawImage(_photo, av);
+                g.ResetClip();
+            }
+            else
+            {
             if (_rainbow) { using (var rb = Rainbow(av, 45f)) g.FillEllipse(rb, av); }
             else using (var b = new SolidBrush(_accent)) g.FillEllipse(b, av);
             double lum = (0.299 * _accent.R + 0.587 * _accent.G + 0.114 * _accent.B) / 255;
@@ -123,6 +142,7 @@ internal sealed class Notifier
             string initial = _title.Length > 0 ? _title[..1].ToUpperInvariant() : "?";
             using (var f = new Font("Segoe UI Semibold", 13f))
                 TextRenderer.DrawText(g, initial, f, av, fg, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            }
 
             var flags = TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix;
             using (var f = new Font("Segoe UI Semibold", 10.5f))
@@ -145,7 +165,7 @@ internal sealed class Notifier
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) _life.Dispose();
+            if (disposing) { _life.Dispose(); _photo?.Dispose(); }
             base.Dispose(disposing);
         }
     }

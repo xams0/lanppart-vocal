@@ -219,7 +219,7 @@ public sealed partial class ChatStore
         lock (_lock) return Get(ch).Msgs.Where(m => m.Img != null && !File.Exists(ImagePath(m.Img))).Select(m => m.Img!).Distinct().ToList();
     }
 
-    private static string? Sniff(byte[] d)
+    internal static string? Sniff(byte[] d)
     {
         if (d.Length > 8 && d[0] == 0x89 && d[1] == 0x50 && d[2] == 0x4E && d[3] == 0x47) return "png";
         if (d.Length > 3 && d[0] == 0xFF && d[1] == 0xD8 && d[2] == 0xFF) return "jpg";
