@@ -314,3 +314,30 @@ table.stats td { padding: 8px; border-bottom: 1px solid #383a40; font-variant-nu
 .toast.err { border-left: 4px solid var(--red); }
 
 @media (max-width: 1100px) { .members { display: none; } }
+
+/* Bandeau de mise à jour (haut de la zone principale, ne prend jamais le focus) */
+.update-bar { display: flex; align-items: center; gap: 10px; padding: 6px 12px 6px 16px; background: var(--accent); color: #fff; font-size: 14px; flex-shrink: 0; }
+.update-bar.hidden { display: none; }
+.update-bar .txt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.update-bar .ubtn { border: 1px solid #fff; background: #fff; color: var(--accent); font: inherit; font-weight: 600; font-size: 13px; padding: 3px 12px; border-radius: 3px; cursor: pointer; }
+.update-bar .ubtn.ghost { background: transparent; color: #fff; }
+.update-bar .ubtn:hover { filter: brightness(.95); }
+.update-bar .ux { border: 0; background: none; color: #fff; cursor: pointer; display: flex; padding: 2px; opacity: .8; }
+.update-bar .ux:hover { opacity: 1; }
+.upd-card { background: var(--bg-card); border-radius: var(--radius); padding: 16px; }
+.upd-notes { white-space: pre-wrap; font-size: 14px; color: var(--text); max-height: 200px; overflow: auto; }
+.btn:disabled { opacity: .5; cursor: not-allowed; }
+
+/* Assistant de premier lancement */
+#welcome { display: grid; place-items: center; z-index: 60; }
+#welcome.hidden { display: none; }
+.modal.wz { width: 600px; }
+.modal.wz .body { padding: 24px 24px 20px; }
+.wz-lead { color: var(--muted); margin: -6px 0 20px; }
+.wz-steps { display: flex; gap: 18px; margin-bottom: 20px; font-size: 13px; color: var(--faint); font-weight: 600; }
+.wz-step { display: flex; align-items: center; gap: 6px; }
+.wz-step span { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; background: var(--bg-input); color: var(--muted); font-size: 12px; }
+.wz-step.on { color: var(--header); }
+.wz-step.on span { background: var(--accent); color: #fff; }
+.wz-step.done span { background: var(--green); color: #fff; }
+.modal.wz .textin, .modal.wz .select { background: var(--bg-rail); width: 100%; }

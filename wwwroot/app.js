@@ -15,6 +15,11 @@ let view = { type: "text", ch: "général" };
 let settingsOpen = false, settingsTab = "voice";
 let recKey = false;
 let lastKey = "";
+let version = "";
+let upd = null;        // mise à jour disponible (infos de la release GitHub)
+let updState = null;   // { status, percent, message } pendant vérification / téléchargement
+let updDismissed = false;
+let wz = null;         // assistant de premier lancement : { step, name, preset }
 
 /* ---------------- Icônes ---------------- */
 const I = {
@@ -235,6 +240,7 @@ function updateDynamic() {
   if (st) st.textContent = s.channel ? (s.transmitting ? "Parle…" : "En vocal") : "En ligne";
 
   if (settingsOpen) updateSettingsDynamic();
+  if (wz) updateWizardDynamic();
 }
 
 /* ---------------- Paramètres ---------------- */
@@ -265,18 +271,19 @@ function closeSettings() {
 }
 
 function renderSettings() {
-  const tabs = [["profile", "Mon profil"], ["voice", "Voix et audio"], ["latency", "Latence et réseau"], ["stats", "Statistiques"]];
+  const tabs = [["profile", "Mon profil"], ["voice", "Voix et audio"], ["latency", "Latence et réseau"], ["stats", "Statistiques"], ["updates", "Mises à jour"]];
   const nav = `<div class="nav"><div class="nav-inner">
       <div class="cat">Paramètres utilisateur</div>
       ${tabs.slice(0, 1).map(([k, l]) => `<div class="item ${settingsTab === k ? "sel" : ""}" data-tab-sel="${k}">${l}</div>`).join("")}
       <div class="sep"></div><div class="cat">Paramètres de l'appli</div>
       ${tabs.slice(1).map(([k, l]) => `<div class="item ${settingsTab === k ? "sel" : ""}" data-tab-sel="${k}">${l}</div>`).join("")}
-      <div class="sep"></div><div class="note" style="padding:0 10px;font-size:12px">Lanppart Vocal 1.0 · 100 % local<br>Aucune mise à jour, aucune télémétrie.</div>
+      <div class="sep"></div><div class="note" style="padding:0 10px;font-size:12px">Lanppart Vocal ${esc(version)} · vocal 100 % local<br>Aucune télémétrie.</div>
     </div></div>`;
   let c = "";
   if (settingsTab === "profile") c = tabProfile();
   else if (settingsTab === "voice") c = tabVoice();
   else if (settingsTab === "latency") c = tabLatency();
+  else if (settingsTab === "updates") c = tabUpdates();
   else c = tabStats();
   $("#settings").innerHTML = `${nav}<div class="content"><div class="content-inner">${c}</div>
     <div class="close"><button data-act="closeSettings" title="Fermer">${I.close}</button><small>ÉCHAP</small></div></div>`;
@@ -290,6 +297,59 @@ function tabProfile() {
     <div class="field"><h3>Pseudo</h3><input class="textin" id="sName" maxlength="32" value="${esc(S.name)}"><div class="note">Visible par tout le monde sur le réseau local.</div></div>
     <div class="field"><h3>Couleur de l'avatar</h3><div class="swatches">${colors.map((c) => `<div class="sw ${S.color === c ? "on" : ""}" style="background:${c}" data-color="${c}"></div>`).join("")}</div></div>
     <div class="field"><h3>Aperçu</h3><div style="display:flex;align-items:center;gap:12px">${av({ id: "pv", name: S.name, color: S.color }, 80)}<div style="font-size:20px;font-weight:600;color:var(--header)">${esc(S.name)}</div></div></div>`;
+}
+
+function updStatusText() {
+  const st = updState && updState.status;
+  if (st === "checking") return "Vérification…";
+  if (st === "downloading") return `Téléchargement de la mise à jour… ${updState.percent} %`;
+  if (st === "installing") return "Installation en cours, l'appli va redémarrer…";
+  if (st === "none") return "Tu as la dernière version.";
+  if (st === "error" || st === "failed") return updState.message;
+  return "";
+}
+
+function tabUpdates() {
+  const busy = updState && ["checking", "downloading", "installing"].includes(updState.status);
+  const err = updState && ["error", "failed"].includes(updState.status);
+  return `<h2>Mises à jour</h2>
+    <div class="field"><h3>Version installée</h3><div style="font-size:20px;font-weight:600;color:var(--header)">Lanppart Vocal ${esc(version)}</div></div>
+    ${upd ? `<div class="field upd-card"><h3>Nouvelle version : ${esc(upd.version)}</h3>
+      ${upd.notes ? `<div class="upd-notes">${esc(upd.notes.replace(/\*\*|__|`/g, "").replace(/^#+\s*/gm, ""))}</div>` : ""}
+      <div style="display:flex;gap:8px;margin-top:12px">
+        <button class="btn green" data-act="updInstall" ${busy ? "disabled" : ""}>${upd.hasInstaller ? `Installer (${upd.sizeMb} Mo)` : "Télécharger sur GitHub"}</button>
+        <button class="btn link" data-act="updPage">Voir sur GitHub</button></div></div>` : ""}
+    <div class="field"><button class="btn grey" data-act="updCheck" ${busy ? "disabled" : ""}>Rechercher une mise à jour</button>
+      <div class="note ${err ? "warn" : ""}" id="updStatus">${esc(updStatusText())}</div></div>
+    <div class="hr"></div>
+    <div class="switch-row"><div class="txt"><div class="ttl">Vérifier au démarrage</div>
+      <div class="note">Une seule requête vers GitHub au lancement pour voir s'il existe une nouvelle version. Sans internet (normal en LAN), rien ne se passe et le vocal n'est pas touché. Rien n'est installé sans ton accord.</div></div>
+      <button class="switch ${S.checkUpdates ? "on" : ""}" data-sw="checkUpdates"></button></div>`;
+}
+
+function renderUpdateBar() {
+  const bar = $("#updateBar");
+  const st = updState && updState.status;
+  const working = st === "downloading" || st === "installing";
+  if (!upd || (updDismissed && !working)) { bar.classList.add("hidden"); return; }
+  bar.classList.remove("hidden");
+  if (working) { bar.innerHTML = `<span class="txt">${esc(updStatusText())}</span>`; return; }
+  bar.innerHTML = `<span class="txt">Lanppart Vocal <b>${esc(upd.version)}</b> est disponible.</span>
+    <button class="ubtn" data-act="updInstall">${upd.hasInstaller ? "Installer" : "Télécharger"}</button>
+    <button class="ubtn ghost" data-act="updPage">Nouveautés</button>
+    <button class="ux" data-act="updDismiss" title="Plus tard">${I.close}</button>`;
+}
+
+function onUpdate(m) {
+  if (m.status === "available") {
+    const isNew = !upd || upd.version !== m.version;
+    upd = m;
+    if (isNew) updDismissed = false;
+    if (updState && ["checking", "none", "error"].includes(updState.status)) updState = null;
+  } else updState = m;
+  if (m.status === "failed") toast(m.message, true);
+  renderUpdateBar();
+  if (settingsOpen && settingsTab === "updates") renderSettings();
 }
 
 function deviceOptions(list, sel) {
@@ -460,6 +520,7 @@ window.addEventListener("keydown", (e) => {
     return;
   }
   if (e.key === "Escape") {
+    if (wz) return;
     if (!$("#ctx").classList.contains("hidden")) return hideCtx();
     if (!$("#dialog").classList.contains("hidden")) return closeDialog();
     if (settingsOpen) return closeSettings();
@@ -476,6 +537,83 @@ window.addEventListener("mousedown", (e) => {
     renderSettings();
   }
 }, true);
+
+/* ---------------- Assistant de premier lancement ---------------- */
+function openWizard() {
+  const cur = Object.entries(PRESETS).find(([, p]) => Object.entries(p.v).every(([k, v]) => S[k] === v));
+  wz = { step: 1, name: S.name, preset: cur ? cur[0] : "compet" };
+  renderWizard();
+  $("#welcome").classList.remove("hidden");
+}
+
+function wizardGo(step) {
+  if (wz.step === 1) wz.name = ($("#wzName").value || "").trim() || wz.name;
+  if (wz.step === 2 && me() && me().loopback) send({ cmd: "loopback", value: false });
+  wz.step = step;
+  if (step === 2) send({ cmd: "devices" });
+  renderWizard();
+}
+
+function finishWizard() {
+  if (wz.step === 1) wz.name = ($("#wzName").value || "").trim() || wz.name;
+  if (me() && me().loopback) send({ cmd: "loopback", value: false });
+  setS({ name: wz.name, ...PRESETS[wz.preset].v, setupDone: true });
+  toast(`Profil « ${PRESETS[wz.preset].label} » appliqué. Tout se change dans les paramètres.`);
+  wz = null;
+  $("#welcome").classList.add("hidden");
+}
+
+function renderWizard() {
+  const steps = ["Pseudo", "Périphériques", "Latence"];
+  const dots = `<div class="wz-steps">${steps.map((l, i) => `<div class="wz-step ${wz.step === i + 1 ? "on" : wz.step > i + 1 ? "done" : ""}"><span>${i + 1}</span>${l}</div>`).join("")}</div>`;
+  let body = "";
+  if (wz.step === 1) {
+    body = `<h2>Bienvenue sur Lanppart Vocal</h2>
+      <p class="wz-lead">Trois réglages rapides et tu es prêt à parler. Tout reste modifiable ensuite dans les paramètres.</p>
+      <label for="wzName">Ton pseudo</label>
+      <input class="textin" id="wzName" maxlength="32" value="${esc(wz.name)}">
+      <div class="note">Visible par tout le monde sur le réseau local.</div>`;
+  } else if (wz.step === 2) {
+    const looping = me() && me().loopback;
+    body = `<h2>Micro et casque</h2>
+      <label for="wzIn">Micro</label><select class="select" id="wzIn">${deviceOptions(devices.inputs, S.inputDeviceId)}</select>
+      <label for="wzOut" style="margin-top:16px">Sortie (casque)</label><select class="select" id="wzOut">${deviceOptions(devices.outputs, S.outputDeviceId)}</select>
+      <label style="margin-top:16px">Niveau du micro</label>
+      <div class="meter"><div class="fill" id="wzFill"></div></div>
+      <div class="note">Parle : la barre doit bouger. Sinon, choisis un autre micro.</div>
+      <div style="display:flex;align-items:center;gap:12px;margin-top:12px"><button class="btn grey" id="wzLoop">${looping ? "Arrêter" : "M'écouter"}</button>
+      <div class="note" style="margin:0">Tu t'entends dans le casque à travers toute la chaîne.</div></div>`;
+  } else {
+    body = `<h2>Profil de latence</h2>
+      <div class="presets">${Object.entries(PRESETS).map(([k, p]) => `<div class="preset ${wz.preset === k ? "on" : ""}" data-wz-preset="${k}"><div class="t">${p.label}<em>${p.target}</em></div><div class="d">${p.desc}</div></div>`).join("")}</div>
+      <div class="note"><b>Compétitif</b> est recommandé en LAN filaire : le son du jeu reste actif. Prends <b>Wi-Fi</b> si ton PC n'est pas branché en câble.</div>`;
+  }
+  const back = wz.step > 1 ? `<button class="btn link" id="wzBack">Retour</button>` : `<button class="btn link" id="wzSkip">Passer</button>`;
+  const next = wz.step < 3 ? `<button class="btn" id="wzNext">Suivant</button>` : `<button class="btn green" id="wzDone">C'est parti</button>`;
+  $("#welcome").innerHTML = `<div class="modal wz"><div class="body">${dots}${body}</div><div class="foot">${back}<div style="flex:1"></div>${next}</div></div>`;
+
+  const on = (id, ev, fn) => { const el = $(id); if (el) el.addEventListener(ev, fn); };
+  on("#wzNext", "click", () => wizardGo(wz.step + 1));
+  on("#wzBack", "click", () => wizardGo(wz.step - 1));
+  on("#wzSkip", "click", finishWizard);
+  on("#wzDone", "click", finishWizard);
+  on("#wzName", "keydown", (e) => { if (e.key === "Enter") wizardGo(2); });
+  on("#wzIn", "change", (e) => setS({ inputDeviceId: e.target.value || null }));
+  on("#wzOut", "change", (e) => setS({ outputDeviceId: e.target.value || null }));
+  on("#wzLoop", "click", () => send({ cmd: "loopback", value: !(me() && me().loopback) }));
+  $$("[data-wz-preset]").forEach((el) => el.addEventListener("click", () => { wz.preset = el.dataset.wzPreset; renderWizard(); }));
+  if (wz.step === 1) { const i = $("#wzName"); i.focus(); i.select(); }
+  updateWizardDynamic();
+}
+
+function updateWizardDynamic() {
+  const s = me();
+  if (!s) return;
+  const f = $("#wzFill");
+  if (f) { f.style.width = Math.max(0, Math.min(100, ((s.inputDb + 90) / 90) * 100)) + "%"; f.classList.toggle("open", s.inputDb > S.vadThresholdDb); }
+  const b = $("#wzLoop");
+  if (b) b.textContent = s.loopback ? "Arrêter" : "M'écouter";
+}
 
 /* ---------------- Dialogue "créer un salon" ---------------- */
 function openNewChannel() {
@@ -548,6 +686,10 @@ document.addEventListener("click", (e) => {
     case "newch": openNewChannel(); break;
     case "createCh": createChannel(); break;
     case "closeDialog": closeDialog(); break;
+    case "updInstall": send({ cmd: "installUpdate" }); break;
+    case "updPage": send({ cmd: "openUpdatePage" }); break;
+    case "updCheck": send({ cmd: "checkUpdate" }); break;
+    case "updDismiss": updDismissed = true; renderUpdateBar(); break;
   }
 });
 
@@ -576,10 +718,15 @@ if (host) {
     switch (m.type) {
       case "init":
         S = m.settings; devices = m.devices; chat = m.chat || [];
+        version = m.version || "";
         lastKey = "";
         onState(m.state);
         if (m.state.audio.error) toast(m.state.audio.error, true);
-        if (m.openSettings) openSettings(m.openSettings);
+        if (!S.setupDone) {
+          openWizard();
+          // Diagnostic : --ui-settings=wizard2 ouvre directement l'étape 2.
+          if (/^wizard[1-3]$/.test(m.openSettings || "")) { wz.step = +m.openSettings[6]; if (wz.step === 2) send({ cmd: "devices" }); renderWizard(); }
+        } else if (m.openSettings) openSettings(m.openSettings);
         break;
       case "state": if (S) onState(m.state); break;
       case "chat":
@@ -596,8 +743,13 @@ if (host) {
         }
         if (ST && ST.audio.error) toast(ST.audio.error, true);
         break;
-      case "devices": devices = m.devices; if (settingsOpen && settingsTab === "voice") renderSettings(); break;
+      case "devices":
+        devices = m.devices;
+        if (settingsOpen && settingsTab === "voice") renderSettings();
+        if (wz && wz.step === 2) renderWizard();
+        break;
       case "error": toast(m.message, true); break;
+      case "update": onUpdate(m); break;
     }
   });
   send({ cmd: "ready" });

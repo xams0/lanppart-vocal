@@ -9,16 +9,25 @@ Vocal LAN ultra basse latence pour les événements Lanppart 3, façon Discord, 
 
 ## Utilisation
 
-Télécharger le zip de la dernière [release](../../releases/latest), le décompresser sur chaque PC, lancer `autoriser-pare-feu.cmd` une fois, puis `LanppartVocal.exe`. Détails dans [distrib/LISEZ-MOI.txt](distrib/LISEZ-MOI.txt).
+Télécharger la dernière [release](../../releases/latest) :
 
-Tous les PC doivent être sur le même sous-réseau.
+- **`LanppartVocal-Setup-x.y.z.exe`** (recommandé) : installe dans le dossier de ton choix (par défaut `C:\Program Files\Lanppart\Lanppart Vocal`), crée le raccourci sur le Bureau et configure le pare-feu.
+- **`LanppartVocal-x.y.z-portable.zip`** : à décompresser, lancer `autoriser-pare-feu.cmd` une fois, puis `LanppartVocal.exe`.
+
+Tous les PC doivent être sur le même sous-réseau. Détails dans [distrib/LISEZ-MOI.txt](distrib/LISEZ-MOI.txt).
+
+## Mises à jour
+
+Au démarrage, l'appli interroge la dernière release de ce dépôt (une seule requête, silencieuse sans internet). Si une version plus récente existe, un bandeau propose de l'installer : l'installateur est téléchargé, vérifié (SHA-256), lancé en mode silencieux, puis l'appli redémarre. Désactivable dans Paramètres > Mises à jour.
+
+Pour publier une version : augmenter `<Version>` dans `LanppartVocal.csproj`, lancer `build.ps1`, puis créer une release GitHub avec le tag `vX.Y.Z` et y joindre les deux fichiers de `dist\`. Le nom de l'installateur doit contenir `Setup` et finir par `.exe`.
 
 ## Compiler
 
-C# .NET 10 WinForms + WebView2 (interface dans `wwwroot/`).
+C# .NET 10 WinForms + WebView2 (interface dans `wwwroot/`). Nécessite le SDK .NET 10 et [Inno Setup 6](https://jrsoftware.org/isinfo.php) (`winget install JRSoftware.InnoSetup`).
 
 ```
-dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -o publish
+powershell -ExecutionPolicy Bypass -File build.ps1
 ```
 
-Puis copier `distrib/*` dans `publish/` et supprimer les `*.xml` WebView2.
+Produit `publish\` (version portable) et `dist\` (zip portable + installateur).

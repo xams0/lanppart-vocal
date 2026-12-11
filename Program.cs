@@ -55,7 +55,10 @@ internal static class Program
             W($"RNNoise disponible : {NoiseSuppressor.IsAvailable()}");
         }
         catch (Exception ex) { W("ERREUR : " + ex); }
-        File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "selftest.txt"), log.ToString());
+        // Program Files n'est pas accessible en écriture : le rapport va à côté des réglages.
+        var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "LanppartVocal");
+        Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, "selftest.txt"), log.ToString());
         return 0;
     }
 }

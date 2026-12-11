@@ -43,6 +43,12 @@ public sealed class AppSettings
 
     public int DiscoveryPort { get; set; } = 47800;
 
+    /// <summary>Vérifie au démarrage s'il existe une nouvelle version sur GitHub (silencieux sans internet).</summary>
+    public bool CheckUpdates { get; set; } = true;
+
+    /// <summary>Assistant de premier lancement terminé (pseudo, périphériques, profil de latence).</summary>
+    public bool SetupDone { get; set; }
+
     [JsonIgnore] public string FilePath { get; private set; } = "";
 
     private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true };

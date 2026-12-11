@@ -3,10 +3,17 @@ LANPPART VOCAL — vocal LAN ultra basse latence
 
 Installation sur chaque PC
 --------------------------
+Avec l'installateur (recommandé) : lancer LanppartVocal-Setup-x.y.z.exe.
+  Dossier au choix (par défaut C:\Program Files\Lanppart\Lanppart Vocal),
+  raccourci sur le Bureau, pare-feu configuré automatiquement.
+  Désinstallation : Paramètres Windows > Applications.
+
+Version portable (zip) :
 1. Copier ce dossier entier sur le PC (clé USB, partage réseau...).
 2. Lancer "autoriser-pare-feu.cmd" une fois (droits administrateur).
-   Le réseau de la LAN doit être en "Privé" dans Windows.
 3. Lancer LanppartVocal.exe. Rien à installer : ni .NET, ni compte, ni internet.
+
+Dans les deux cas, le réseau de la LAN doit être en "Privé" dans Windows.
 
 Tous les PC du même réseau se découvrent automatiquement (port UDP 47800).
 Aucun serveur : le son va directement de PC à PC.
@@ -44,10 +51,14 @@ ping et latence par personne, statistiques réseau.
 
 Confidentialité / mises à jour
 ------------------------------
-L'appli n'a aucun mécanisme de mise à jour et ne contacte jamais internet.
+Le vocal ne passe jamais par internet. Seule exception : au démarrage, l'appli
+demande à GitHub (github.com/xams0/lanppart-vocal) s'il existe une nouvelle
+version. Sans internet, rien ne se passe. Si une version existe, un bandeau
+propose de l'installer ; rien n'est installé sans ton clic.
+Désactivable dans Paramètres > Mises à jour.
 L'interface est affichée par le composant WebView2 de Windows, lancé avec les
 services réseau en arrière-plan désactivés. Ce composant est mis à jour par
 Windows lui-même, pas par l'appli.
 
 Réglages : %APPDATA%\LanppartVocal\settings.json
-Diagnostic audio : LanppartVocal.exe --selftest  (écrit selftest.txt)
+Diagnostic audio : LanppartVocal.exe --selftest  (écrit %APPDATA%\LanppartVocal\selftest.txt)
