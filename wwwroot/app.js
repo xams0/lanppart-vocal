@@ -19,7 +19,10 @@ let version = "";
 let upd = null;        // mise à jour disponible (infos de la release GitHub)
 let updState = null;   // { status, percent, message } pendant vérification / téléchargement
 let updDismissed = false;
-let wz = null;         // assistant de premier lancement : { step, name, preset }
+let wz = null;         // assistant de premier lancement : { step, name, team, preset }
+let teams = [];        // [{ id, name, color }]
+let dragUser = null;   // id du joueur en cours de glisser-déposer
+let dialogOk = null;
 
 /* ---------------- Icônes ---------------- */
 const I = {
@@ -32,6 +35,7 @@ const I = {
   gear: '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path fill-rule="evenodd" d="M10.56 1.1c-.46.05-.7.53-.64.98.18 1.16-.19 2.2-.98 2.53-.8.33-1.79-.15-2.49-1.1-.27-.36-.78-.52-1.14-.24-.77.59-1.45 1.27-2.04 2.04-.28.36-.12.87.24 1.14.96.7 1.43 1.7 1.1 2.49-.33.8-1.37 1.16-2.53.98-.45-.07-.93.18-.99.64a11.1 11.1 0 0 0 0 2.88c.06.46.54.7.99.64 1.16-.18 2.2.19 2.53.98.33.8-.14 1.79-1.1 2.49-.36.27-.52.78-.24 1.14.59.77 1.27 1.45 2.04 2.04.36.28.87.12 1.14-.24.7-.95 1.7-1.43 2.49-1.1.8.33 1.16 1.37.98 2.53-.07.45.18.93.64.99a11.1 11.1 0 0 0 2.88 0c.46-.06.7-.54.64-.99-.18-1.16.19-2.2.98-2.53.8-.33 1.79.14 2.49 1.1.27.36.78.52 1.14.24.77-.59 1.45-1.27 2.04-2.04.28-.36.12-.87-.24-1.14-.96-.7-1.43-1.7-1.1-2.49.33-.8 1.37-1.16 2.53-.98.45.07.93-.18.99-.64a11.1 11.1 0 0 0 0-2.88c-.06-.46-.54-.7-.99-.64-1.16.18-2.2-.19-2.53-.98-.33-.8.14-1.79 1.1-2.49.36-.27.52-.78.24-1.14a11.07 11.07 0 0 0-2.04-2.04c-.36-.28-.87-.12-1.14.24-.7.96-1.7 1.43-2.49 1.1-.8-.33-1.16-1.37-.98-2.53.07-.45-.18-.93-.64-.99a11.1 11.1 0 0 0-2.88 0ZM16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z" clip-rule="evenodd"/></svg>',
   hang: '<svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M21.1 13.9c.6.6.6 1.5 0 2.1l-1.4 1.4c-.6.6-1.5.6-2.1 0l-2.1-2.1c-.4-.4-.5-1-.3-1.5l.5-1.3a12 12 0 0 0-7.4 0l.5 1.3c.2.5.1 1.1-.3 1.5l-2.1 2.1c-.6.6-1.5.6-2.1 0L2.9 16c-.6-.6-.6-1.5 0-2.1a12.9 12.9 0 0 1 18.2 0Z"/></svg>',
   hangSm: '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M21.1 13.9c.6.6.6 1.5 0 2.1l-1.4 1.4c-.6.6-1.5.6-2.1 0l-2.1-2.1c-.4-.4-.5-1-.3-1.5l.5-1.3a12 12 0 0 0-7.4 0l.5 1.3c.2.5.1 1.1-.3 1.5l-2.1 2.1c-.6.6-1.5.6-2.1 0L2.9 16c-.6-.6-.6-1.5 0-2.1a12.9 12.9 0 0 1 18.2 0Z"/></svg>',
+  lock: '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path fill-rule="evenodd" d="M6 9V7.25a6 6 0 0 1 12 0V9h1a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-9c0-1.1.9-2 2-2h1Zm2-1.75V9h8V7.25a4 4 0 0 0-8 0Z" clip-rule="evenodd"/></svg>',
   plus: '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M13 5a1 1 0 1 0-2 0v6H5a1 1 0 1 0 0 2h6v6a1 1 0 1 0 2 0v-6h6a1 1 0 1 0 0-2h-6V5Z"/></svg>',
   signal: '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><rect x="3" y="15" width="4" height="6" rx="1"/><rect x="10" y="9" width="4" height="12" rx="1"/><rect x="17" y="3" width="4" height="18" rx="1"/></svg>',
   close: '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M17.3 18.7a1 1 0 0 0 1.4-1.4L13.42 12l5.3-5.3a1 1 0 0 0-1.42-1.4L12 10.58l-5.3-5.3a1 1 0 0 0-1.4 1.42L10.58 12l-5.3 5.3a1 1 0 1 0 1.42 1.4L12 13.42l5.3 5.3Z"/></svg>',
@@ -42,8 +46,15 @@ const I = {
 /* ---------------- Utilitaires ---------------- */
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const initial = (n) => esc((n || "?").trim().charAt(0).toUpperCase() || "?");
+const lum = (hex) => {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex || "");
+  if (!m) return 0.3;
+  const n = parseInt(m[1], 16);
+  return (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
+};
+const avStyle = (c) => `background:${esc(c)};${lum(c) > 0.62 ? "color:#1e1f22;" : ""}${lum(c) < 0.12 ? "outline:1px solid rgba(255,255,255,.35);outline-offset:-1px;" : ""}`;
 const av = (p, size, extra = "") =>
-  `<div class="av s${size} ${extra}" style="background:${esc(p.color)}" data-sp="${p.id}">${initial(p.name)}${extra.includes("dot") ? '<span class="status-dot"></span>' : ""}</div>`;
+  `<div class="av s${size} ${extra}" style="${avStyle(p.color)}" data-sp="${p.id}">${initial(p.name)}${extra.includes("dot") ? '<span class="status-dot"></span>' : ""}</div>`;
 const fmtMs = (v) => (v < 0 || v == null ? "—" : v < 10 ? v.toFixed(1) + " ms" : Math.round(v) + " ms");
 const latClass = (v) => (v < 0 ? "" : v <= 12 ? "" : v <= 30 ? "mid" : "high");
 
@@ -56,6 +67,15 @@ function toast(msg, err) {
 }
 
 function me() { return ST ? ST.self : null; }
+const chById = (id) => (ST ? ST.channels.find((c) => c.id === id) : null);
+const chName = (id) => { const c = chById(id); return c ? c.name : String(id || "").startsWith("legacy:") ? id.slice(7) + " (ancienne version)" : "?"; };
+const teamOf = (id) => teams.find((t) => t.id === id) || null;
+const canJoin = (c) => !!c && (!c.lockTeam || c.lockTeam === (S && S.team));
+const userById = (id) => { const s = me(); return String(s.id) === String(id) ? s : ST.peers.find((p) => String(p.id) === String(id)); };
+const tdot = (t) => (t ? `<span class="tdot" style="background:${t.color}" title="Équipe ${esc(t.name)}"></span>` : "");
+function teamPicker(sel, attr) {
+  return `<div class="teams">${teams.map((t) => `<div class="team ${sel === t.id ? "on" : ""}" ${attr}="${t.id}"><span class="dot" style="${avStyle(t.color)}"></span>${esc(t.name)}</div>`).join("")}</div>`;
+}
 function peersIn(ch) { return ST ? ST.peers.filter((p) => p.channel === ch) : []; }
 function allIn(ch) {
   const list = peersIn(ch);
@@ -74,8 +94,8 @@ function avgLatency() {
 function structKey() {
   const s = me();
   return JSON.stringify([
-    view, ST.channels, s.name, s.color, s.channel, s.muted, s.deafened,
-    ST.peers.map((p) => [p.id, p.name, p.color, p.channel, p.muted, p.deafened, p.localMute]),
+    view, ST.channels, s.name, s.color, s.channel, s.muted, s.deafened, s.team,
+    ST.peers.map((p) => [p.id, p.name, p.color, p.channel, p.muted, p.deafened, p.localMute, p.team]),
   ]);
 }
 
@@ -98,14 +118,16 @@ function renderChannels() {
   let h = `<div class="cat"><span>Salons textuels</span></div>
     <div class="ch ${view.type === "text" ? "selected" : ""}" data-text="général">${I.hash}<span class="name">général</span></div>
     <div class="cat"><span>Salons vocaux</span><button title="Créer un salon" data-act="newch">${I.plus}</button></div>`;
-  for (const ch of ST.channels) {
-    const members = allIn(ch);
-    const sel = view.type === "voice" && view.ch === ch;
-    h += `<div class="ch ${sel ? "selected" : ""}" data-voice="${esc(ch)}">${I.speaker}<span class="name">${esc(ch)}</span>${members.length ? `<span class="count">${members.length}</span>` : ""}</div>`;
+  for (const c of ST.channels) {
+    const members = allIn(c.id);
+    const sel = view.type === "voice" && view.ch === c.id;
+    const lt = teamOf(c.lockTeam);
+    const lock = lt ? `<span class="lock" style="color:${lum(lt.color) < 0.12 ? "var(--muted)" : lt.color}" title="Réservé à l'équipe ${esc(lt.name)}">${I.lock}</span>` : "";
+    h += `<div class="ch ${sel ? "selected" : ""} ${canJoin(c) ? "" : "locked"}" data-voice="${esc(c.id)}" data-drop-ch="${esc(c.id)}" title="Clic droit : renommer, verrouiller, supprimer">${I.speaker}${tdot(teamOf(c.team))}<span class="name">${esc(c.name)}</span>${lock}${members.length ? `<span class="count">${members.length}</span>` : ""}</div>`;
     if (members.length) {
       h += `<div class="vmembers">`;
       for (const m of members) {
-        h += `<div class="vm ${m.isMe ? "me" : ""}" data-user="${m.id}" data-spw="${m.id}">${av(m, 20)}<span class="name">${esc(m.name)}</span><span class="icons">${m.muted ? I.micSm : ""}${m.deafened ? I.headSm : ""}</span></div>`;
+        h += `<div class="vm ${m.isMe ? "me" : ""}" draggable="true" data-drag-user="${m.id}" data-user="${m.id}" data-spw="${m.id}">${av(m, 20)}<span class="name">${esc(m.name)}</span><span class="icons">${m.muted ? I.micSm : ""}${m.deafened ? I.headSm : ""}</span></div>`;
       }
       h += `</div>`;
     }
@@ -130,7 +152,7 @@ function renderVoicePanel() {
   vp.innerHTML = `
     <div class="info" data-act="settings" data-tab="latency" title="Détails de latence">
       <div class="state">${I.signal}<span>Voix connectée</span></div>
-      <div class="sub"><b>${esc(s.channel)}</b> / Lanppart · <span id="vpLat">—</span></div>
+      <div class="sub"><b>${esc(chName(s.channel))}</b> / Lanppart · <span id="vpLat">—</span></div>
     </div>
     <button class="ibtn danger" data-act="leave" title="Se déconnecter">${I.hangSm}</button>`;
 }
@@ -156,13 +178,16 @@ function renderMain() {
 
   const s = me();
   const ch = view.ch;
-  header.innerHTML = `<span class="muted">${I.speaker}</span><span>${esc(ch)}</span><span class="topic" id="hdrLat"></span>`;
+  const c = chById(ch);
+  const lt = c && teamOf(c.lockTeam);
+  header.innerHTML = `<span class="muted">${I.speaker}</span><span>${esc(chName(ch))}</span>${lt ? `<span class="topic">${I.lock} Réservé à l'équipe ${esc(lt.name)}</span>` : ""}<span class="topic" id="hdrLat"></span>`;
   if (s.channel !== ch) {
     const n = allIn(ch).length;
+    const ok = canJoin(c);
     body.innerHTML = `<div class="join-card"><div class="inner">
-      <div class="av s80" style="background:var(--bg-input);margin:0 auto">${I.speaker}</div>
-      <h2>${esc(ch)}</h2><p>${n ? n + " personne" + (n > 1 ? "s" : "") + " dans le salon" : "Personne n'est dans le salon pour l'instant."}</p>
-      <button class="btn green" data-voice-join="${esc(ch)}">Rejoindre le vocal</button></div></div>`;
+      <div class="av s80" style="background:var(--bg-input);margin:0 auto">${ok ? I.speaker : I.lock}</div>
+      <h2>${esc(chName(ch))}</h2><p>${n ? n + " personne" + (n > 1 ? "s" : "") + " dans le salon" : "Personne n'est dans le salon pour l'instant."}</p>
+      ${ok ? `<button class="btn green" data-voice-join="${esc(ch)}">Rejoindre le vocal</button>` : `<p class="note warn">Salon réservé à l'équipe ${esc(lt ? lt.name : "")}.</p>`}</div></div>`;
     return;
   }
   const members = allIn(ch);
@@ -209,8 +234,9 @@ function renderMembers() {
   const list = [{ ...s, isMe: true }, ...ST.peers];
   let h = `<div class="cat"><span>En ligne sur le LAN — ${list.length}</span></div>`;
   for (const p of list) {
-    const where = p.channel ? `🔊 ${esc(p.channel)}` : "Pas en vocal";
-    h += `<div class="mem" data-user="${p.id}">${av(p, 32, "dot")}<div class="col"><div class="nm">${esc(p.name)}${p.isMe ? " (toi)" : ""}</div><div class="sub">${where}</div></div></div>`;
+    const t = teamOf(p.team);
+    const where = (t ? `${tdot(t)}${esc(t.name)} · ` : "") + (p.channel ? `🔊 ${esc(chName(p.channel))}` : "Pas en vocal");
+    h += `<div class="mem" draggable="true" data-drag-user="${p.id}" data-user="${p.id}">${av(p, 32, "dot")}<div class="col"><div class="nm">${esc(p.name)}${p.isMe ? " (toi)" : ""}</div><div class="sub">${where}</div></div></div>`;
   }
   if (!ST.peers.length) {
     h += `<div class="empty-hint">Personne d'autre détecté pour l'instant. Lance Lanppart Vocal sur les autres PC du même réseau : ils apparaissent ici automatiquement.</div>`;
@@ -295,6 +321,7 @@ function tabProfile() {
   const colors = ["#6d5dfc", "#3b82f6", "#06b6d4", "#10b981", "#84cc16", "#eab308", "#f97316", "#ef4444", "#ec4899", "#a855f7", "#64748b", "#78716c"];
   return `<h2>Mon profil</h2>
     <div class="field"><h3>Pseudo</h3><input class="textin" id="sName" maxlength="32" value="${esc(S.name)}"><div class="note">Visible par tout le monde sur le réseau local.</div></div>
+    <div class="field"><h3>Équipe</h3>${teamPicker(S.team, "data-team")}<div class="note">Changer d'équipe remet ton avatar à la couleur de l'équipe.</div></div>
     <div class="field"><h3>Couleur de l'avatar</h3><div class="swatches">${colors.map((c) => `<div class="sw ${S.color === c ? "on" : ""}" style="background:${c}" data-color="${c}"></div>`).join("")}</div></div>
     <div class="field"><h3>Aperçu</h3><div style="display:flex;align-items:center;gap:12px">${av({ id: "pv", name: S.name, color: S.color }, 80)}<div style="font-size:20px;font-weight:600;color:var(--header)">${esc(S.name)}</div></div></div>`;
 }
@@ -480,6 +507,7 @@ function bindSettings() {
   const on = (id, ev, fn) => { const el = $(id); if (el) el.addEventListener(ev, fn); };
   on("#sName", "change", (e) => { setS({ name: e.target.value }); });
   $$("[data-color]").forEach((el) => el.addEventListener("click", () => { setS({ color: el.dataset.color }); renderSettings(); }));
+  $$("[data-team]").forEach((el) => el.addEventListener("click", () => { const t = teamOf(el.dataset.team); setS({ team: t.id, color: t.color }); renderSettings(); }));
   on("#sIn", "change", (e) => setS({ inputDeviceId: e.target.value || null }));
   on("#sOut", "change", (e) => setS({ outputDeviceId: e.target.value || null }));
   on("#sGain", "input", (e) => ($("#lGain").textContent = e.target.value + " %"));
@@ -541,30 +569,31 @@ window.addEventListener("mousedown", (e) => {
 /* ---------------- Assistant de premier lancement ---------------- */
 function openWizard() {
   const cur = Object.entries(PRESETS).find(([, p]) => Object.entries(p.v).every(([k, v]) => S[k] === v));
-  wz = { step: 1, name: S.name, preset: cur ? cur[0] : "compet" };
+  wz = { step: 1, name: S.name, team: S.team || null, preset: cur ? cur[0] : "compet" };
   renderWizard();
   $("#welcome").classList.remove("hidden");
 }
 
 function wizardGo(step) {
   if (wz.step === 1) wz.name = ($("#wzName").value || "").trim() || wz.name;
-  if (wz.step === 2 && me() && me().loopback) send({ cmd: "loopback", value: false });
+  if (wz.step === 3 && me() && me().loopback) send({ cmd: "loopback", value: false });
   wz.step = step;
-  if (step === 2) send({ cmd: "devices" });
+  if (step === 3) send({ cmd: "devices" });
   renderWizard();
 }
 
 function finishWizard() {
   if (wz.step === 1) wz.name = ($("#wzName").value || "").trim() || wz.name;
   if (me() && me().loopback) send({ cmd: "loopback", value: false });
-  setS({ name: wz.name, ...PRESETS[wz.preset].v, setupDone: true });
+  const t = teamOf(wz.team);
+  setS({ name: wz.name, team: t.id, color: t.color, ...PRESETS[wz.preset].v, setupDone: true });
   toast(`Profil « ${PRESETS[wz.preset].label} » appliqué. Tout se change dans les paramètres.`);
   wz = null;
   $("#welcome").classList.add("hidden");
 }
 
 function renderWizard() {
-  const steps = ["Pseudo", "Périphériques", "Latence"];
+  const steps = ["Pseudo", "Équipe", "Périphériques", "Latence"];
   const dots = `<div class="wz-steps">${steps.map((l, i) => `<div class="wz-step ${wz.step === i + 1 ? "on" : wz.step > i + 1 ? "done" : ""}"><span>${i + 1}</span>${l}</div>`).join("")}</div>`;
   let body = "";
   if (wz.step === 1) {
@@ -574,6 +603,10 @@ function renderWizard() {
       <input class="textin" id="wzName" maxlength="32" value="${esc(wz.name)}">
       <div class="note">Visible par tout le monde sur le réseau local.</div>`;
   } else if (wz.step === 2) {
+    body = `<h2>Ton équipe</h2>
+      <p class="wz-lead">Ta couleur d'avatar sera celle de l'équipe. Chaque équipe a son salon vocal, qu'elle peut réserver à ses membres.</p>
+      ${teamPicker(wz.team, "data-wz-team")}`;
+  } else if (wz.step === 3) {
     const looping = me() && me().loopback;
     body = `<h2>Micro et casque</h2>
       <label for="wzIn">Micro</label><select class="select" id="wzIn">${deviceOptions(devices.inputs, S.inputDeviceId)}</select>
@@ -588,19 +621,19 @@ function renderWizard() {
       <div class="presets">${Object.entries(PRESETS).map(([k, p]) => `<div class="preset ${wz.preset === k ? "on" : ""}" data-wz-preset="${k}"><div class="t">${p.label}<em>${p.target}</em></div><div class="d">${p.desc}</div></div>`).join("")}</div>
       <div class="note"><b>Compétitif</b> est recommandé en LAN filaire : le son du jeu reste actif. Prends <b>Wi-Fi</b> si ton PC n'est pas branché en câble.</div>`;
   }
-  const back = wz.step > 1 ? `<button class="btn link" id="wzBack">Retour</button>` : `<button class="btn link" id="wzSkip">Passer</button>`;
-  const next = wz.step < 3 ? `<button class="btn" id="wzNext">Suivant</button>` : `<button class="btn green" id="wzDone">C'est parti</button>`;
+  const back = wz.step > 1 ? `<button class="btn link" id="wzBack">Retour</button>` : "";
+  const next = wz.step < 4 ? `<button class="btn" id="wzNext" ${wz.step === 2 && !wz.team ? "disabled" : ""}>Suivant</button>` : `<button class="btn green" id="wzDone">C'est parti</button>`;
   $("#welcome").innerHTML = `<div class="modal wz"><div class="body">${dots}${body}</div><div class="foot">${back}<div style="flex:1"></div>${next}</div></div>`;
 
   const on = (id, ev, fn) => { const el = $(id); if (el) el.addEventListener(ev, fn); };
   on("#wzNext", "click", () => wizardGo(wz.step + 1));
   on("#wzBack", "click", () => wizardGo(wz.step - 1));
-  on("#wzSkip", "click", finishWizard);
   on("#wzDone", "click", finishWizard);
   on("#wzName", "keydown", (e) => { if (e.key === "Enter") wizardGo(2); });
   on("#wzIn", "change", (e) => setS({ inputDeviceId: e.target.value || null }));
   on("#wzOut", "change", (e) => setS({ outputDeviceId: e.target.value || null }));
   on("#wzLoop", "click", () => send({ cmd: "loopback", value: !(me() && me().loopback) }));
+  $$("[data-wz-team]").forEach((el) => el.addEventListener("click", () => { wz.team = el.dataset.wzTeam; renderWizard(); }));
   $$("[data-wz-preset]").forEach((el) => el.addEventListener("click", () => { wz.preset = el.dataset.wzPreset; renderWizard(); }));
   if (wz.step === 1) { const i = $("#wzName"); i.focus(); i.select(); }
   updateWizardDynamic();
@@ -616,22 +649,25 @@ function updateWizardDynamic() {
 }
 
 /* ---------------- Dialogue "créer un salon" ---------------- */
-function openNewChannel() {
+function openDialog({ title, label, value = "", text, ok, okClass = "", onOk }) {
   const d = $("#dialog");
-  d.innerHTML = `<div class="modal"><div class="body"><h2>Créer un salon vocal</h2>
-    <label for="ncName">Nom du salon</label><input class="textin" id="ncName" maxlength="40" placeholder="Nouveau salon" style="background:var(--bg-rail)"></div>
-    <div class="foot"><button class="btn link" data-act="closeDialog">Annuler</button><button class="btn" data-act="createCh">Créer le salon</button></div></div>`;
+  d.innerHTML = `<div class="modal"><div class="body"><h2>${esc(title)}</h2>
+    ${text ? `<p class="dlg-text">${text}</p>` : ""}
+    ${label ? `<label for="dlgIn">${esc(label)}</label><input class="textin" id="dlgIn" maxlength="40" value="${esc(value)}" style="background:var(--bg-rail)">` : ""}</div>
+    <div class="foot"><button class="btn link" data-act="closeDialog">Annuler</button><button class="btn ${okClass}" data-act="dialogOk">${esc(ok)}</button></div></div>`;
   d.classList.remove("hidden");
-  const inp = $("#ncName");
-  inp.focus();
-  inp.addEventListener("keydown", (e) => { if (e.key === "Enter") createChannel(); });
+  dialogOk = () => { const i = $("#dlgIn"); closeDialog(); onOk(i ? i.value.trim() : null); };
+  const inp = $("#dlgIn");
+  if (inp) {
+    inp.focus();
+    inp.select();
+    inp.addEventListener("keydown", (e) => { if (e.key === "Enter") dialogOk(); });
+  }
 }
-function createChannel() {
-  const v = ($("#ncName").value || "").trim();
-  if (v) send({ cmd: "createChannel", name: v });
-  closeDialog();
+function openNewChannel() {
+  openDialog({ title: "Créer un salon vocal", label: "Nom du salon", ok: "Créer le salon", onOk: (v) => v && send({ cmd: "createChannel", name: v }) });
 }
-function closeDialog() { $("#dialog").classList.add("hidden"); }
+function closeDialog() { $("#dialog").classList.add("hidden"); dialogOk = null; }
 
 /* ---------------- Menu contextuel utilisateur ---------------- */
 function showCtx(id, x, y) {
@@ -654,12 +690,72 @@ function showCtx(id, x, y) {
     $("#cVol").addEventListener("input", (e) => { $("#cVolL").textContent = e.target.value + " %"; send({ cmd: "peerVolume", id: p.id, value: e.target.value / 100 }); });
     $("#cMute").addEventListener("click", () => { send({ cmd: "peerMute", id: p.id, value: !p.localMute }); hideCtx(); });
   }
+  placeCtx(x, y);
+}
+function placeCtx(x, y) {
+  const ctx = $("#ctx");
   ctx.classList.remove("hidden");
   const w = ctx.offsetWidth, h = ctx.offsetHeight;
   ctx.style.left = Math.min(x, innerWidth - w - 8) + "px";
   ctx.style.top = Math.min(y, innerHeight - h - 8) + "px";
 }
 function hideCtx() { $("#ctx").classList.add("hidden"); }
+
+/* ---------------- Gestion des salons (clic droit) ---------------- */
+function showChCtx(id, x, y) {
+  const c = chById(id);
+  if (!c) return;
+  const myTeam = teamOf(S.team);
+  const isGeneral = c.id === "general";
+  let lock = "";
+  if (c.lockTeam) lock = `<div class="it" data-cact="unlock">Déverrouiller</div>`;
+  else if (!isGeneral) lock = `<div class="it" data-cact="lock">${myTeam ? `Réserver à l'équipe ${esc(myTeam.name)}` : "Réserver à mon équipe"}</div>`;
+  const ctx = $("#ctx");
+  ctx.innerHTML = `<div class="ttl">${esc(c.name)}</div>
+    <div class="it" data-cact="rename">Renommer</div>${lock}
+    ${isGeneral ? "" : `<div class="sep"></div><div class="it red" data-cact="delete">Supprimer le salon</div>`}`;
+  $$("[data-cact]", ctx).forEach((el) => el.addEventListener("click", () => {
+    hideCtx();
+    const a = el.dataset.cact;
+    if (a === "rename") openDialog({ title: "Renommer le salon", label: "Nom du salon", value: c.name, ok: "Renommer", onOk: (v) => v && v !== c.name && send({ cmd: "renameChannel", id: c.id, name: v }) });
+    else if (a === "lock") send({ cmd: "lockChannel", id: c.id, value: true });
+    else if (a === "unlock") send({ cmd: "lockChannel", id: c.id, value: false });
+    else if (a === "delete") openDialog({ title: "Supprimer le salon", text: `Supprimer <b>${esc(c.name)}</b> pour tout le monde ? Les joueurs qui sont dedans retournent dans Général.`, ok: "Supprimer", okClass: "red", onOk: () => send({ cmd: "deleteChannel", id: c.id }) });
+  }));
+  placeCtx(x, y);
+}
+
+/* ---------------- Glisser-déposer des joueurs dans les salons ---------------- */
+function clearDrop() { $$(".drop-on").forEach((el) => el.classList.remove("drop-on")); }
+document.addEventListener("dragstart", (e) => {
+  const u = e.target.closest && e.target.closest("[data-drag-user]");
+  if (!u) return;
+  dragUser = u.dataset.dragUser;
+  e.dataTransfer.setData("text/plain", dragUser);
+  e.dataTransfer.effectAllowed = "move";
+  hideCtx();
+});
+document.addEventListener("dragend", () => { dragUser = null; clearDrop(); });
+document.addEventListener("dragover", (e) => {
+  const t = dragUser && e.target.closest && e.target.closest("[data-drop-ch]");
+  $$(".drop-on").forEach((el) => { if (el !== t) el.classList.remove("drop-on"); });
+  if (!t) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = "move";
+  t.classList.add("drop-on");
+});
+document.addEventListener("drop", (e) => {
+  const t = dragUser && e.target.closest && e.target.closest("[data-drop-ch]");
+  if (!t) return;
+  e.preventDefault();
+  const c = chById(t.dataset.dropCh), u = userById(dragUser);
+  dragUser = null;
+  clearDrop();
+  if (!c || !u || u.channel === c.id) return;
+  if (c.lockTeam && c.lockTeam !== u.team) return toast(`${c.name} est réservé à l'équipe ${teamOf(c.lockTeam).name}.`, true);
+  if (String(u.id) === String(me().id)) view = { type: "voice", ch: c.id };
+  send({ cmd: "move", user: Number(u.id), channel: c.id });
+});
 
 /* ---------------- Événements globaux ---------------- */
 document.addEventListener("click", (e) => {
@@ -671,7 +767,7 @@ document.addEventListener("click", (e) => {
   if (t.dataset.voice) {
     const ch = t.dataset.voice;
     view = { type: "voice", ch };
-    if (me().channel !== ch) send({ cmd: "join", channel: ch });
+    if (me().channel !== ch && canJoin(chById(ch))) send({ cmd: "join", channel: ch });
     renderAll();
     return;
   }
@@ -684,7 +780,7 @@ document.addEventListener("click", (e) => {
     case "settings": hideCtx(); openSettings(t.dataset.tab); break;
     case "closeSettings": closeSettings(); break;
     case "newch": openNewChannel(); break;
-    case "createCh": createChannel(); break;
+    case "dialogOk": if (dialogOk) dialogOk(); break;
     case "closeDialog": closeDialog(); break;
     case "updInstall": send({ cmd: "installUpdate" }); break;
     case "updPage": send({ cmd: "openUpdatePage" }); break;
@@ -695,8 +791,10 @@ document.addEventListener("click", (e) => {
 
 document.addEventListener("contextmenu", (e) => {
   const u = e.target.closest("[data-user]");
+  const ch = e.target.closest("[data-voice]");
   e.preventDefault();
   if (u) showCtx(u.dataset.user, e.clientX, e.clientY);
+  else if (ch) showChCtx(ch.dataset.voice, e.clientX, e.clientY);
   else hideCtx();
 });
 
@@ -705,7 +803,7 @@ function onState(state) {
   const firstState = !ST;
   ST = state;
   if (firstState && ST.self.channel) view = { type: "voice", ch: ST.self.channel };
-  if (view.type === "voice" && !ST.channels.includes(view.ch)) view = { type: "text", ch: "général" };
+  if (view.type === "voice" && !chById(view.ch)) view = ST.self.channel ? { type: "voice", ch: ST.self.channel } : { type: "text", ch: "général" };
   const k = structKey();
   if (k !== lastKey) { lastKey = k; renderAll(); }
   else updateDynamic();
@@ -719,13 +817,14 @@ if (host) {
       case "init":
         S = m.settings; devices = m.devices; chat = m.chat || [];
         version = m.version || "";
+        teams = m.teams || [];
         lastKey = "";
         onState(m.state);
         if (m.state.audio.error) toast(m.state.audio.error, true);
-        if (!S.setupDone) {
+        if (!S.setupDone || !S.team) {
           openWizard();
           // Diagnostic : --ui-settings=wizard2 ouvre directement l'étape 2.
-          if (/^wizard[1-3]$/.test(m.openSettings || "")) { wz.step = +m.openSettings[6]; if (wz.step === 2) send({ cmd: "devices" }); renderWizard(); }
+          if (/^wizard[1-4]$/.test(m.openSettings || "")) { wz.step = +m.openSettings[6]; if (wz.step === 3) send({ cmd: "devices" }); renderWizard(); }
         } else if (m.openSettings) openSettings(m.openSettings);
         break;
       case "state": if (S) onState(m.state); break;
@@ -746,10 +845,11 @@ if (host) {
       case "devices":
         devices = m.devices;
         if (settingsOpen && settingsTab === "voice") renderSettings();
-        if (wz && wz.step === 2) renderWizard();
+        if (wz && wz.step === 3) renderWizard();
         break;
       case "error": toast(m.message, true); break;
       case "update": onUpdate(m); break;
+      case "toast": toast(m.message); break;
     }
   });
   send({ cmd: "ready" });

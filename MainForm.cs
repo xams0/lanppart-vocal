@@ -35,6 +35,7 @@ public sealed class MainForm : Form
         Controls.Add(_web);
         _stateTimer.Tick += (_, _) => PushState();
         _engine.ChatReceived += m => { if (IsHandleCreated) BeginInvoke(() => Post(new { type = "chat", message = m })); };
+        _engine.Moved += (who, ch) => { if (IsHandleCreated) BeginInvoke(() => Post(new { type = "toast", message = $"{who} t'a déplacé dans {ch}" })); };
         Load += async (_, _) => await InitWebAsync();
         FormClosing += (_, _) => _stateTimer.Stop();
     }
@@ -106,6 +107,7 @@ public sealed class MainForm : Form
             chat = _engine.ChatHistory(),
             state = _engine.Snapshot(),
             version = Updater.CurrentText,
+            teams = Teams.All.Select(t => new { id = t.Id, name = t.Name, color = t.Color }),
             openSettings = Environment.GetCommandLineArgs().FirstOrDefault(a => a.StartsWith("--ui-settings="))?.Split('=')[1]
         });
     }
@@ -130,11 +132,15 @@ public sealed class MainForm : Form
                 case "checkUpdate": _ = CheckUpdateAsync(true); break;
                 case "installUpdate": _ = InstallUpdateAsync(); break;
                 case "openUpdatePage": Updater.OpenPage(_update?.PageUrl ?? Updater.ReleasesUrl); break;
-                case "join": _engine.Join(r.GetProperty("channel").GetString()); break;
+                case "join": Report(_engine.Join(r.GetProperty("channel").GetString())); break;
                 case "leave": _engine.Join(null); break;
+                case "renameChannel": Report(_engine.RenameChannel(r.GetProperty("id").GetString() ?? "", r.GetProperty("name").GetString() ?? "")); break;
+                case "deleteChannel": Report(_engine.DeleteChannel(r.GetProperty("id").GetString() ?? "")); break;
+                case "lockChannel": Report(_engine.SetChannelLock(r.GetProperty("id").GetString() ?? "", r.GetProperty("value").GetBoolean())); break;
+                case "move": Report(_engine.MoveUser(r.GetProperty("user").GetUInt32(), r.GetProperty("channel").GetString() ?? "")); break;
                 case "mute": _engine.SetMuted(r.GetProperty("value").GetBoolean()); break;
                 case "deafen": _engine.SetDeafened(r.GetProperty("value").GetBoolean()); break;
-                case "createChannel": _engine.CreateChannel(r.GetProperty("name").GetString() ?? ""); break;
+                case "createChannel": Report(_engine.CreateChannel(r.GetProperty("name").GetString() ?? "")); break;
                 case "chat": _engine.SendChat(r.GetProperty("text").GetString() ?? ""); break;
                 case "peerVolume": _engine.SetPeerVolume(r.GetProperty("id").GetUInt32(), (float)r.GetProperty("value").GetDouble()); break;
                 case "peerMute": _engine.SetPeerMute(r.GetProperty("id").GetUInt32(), r.GetProperty("value").GetBoolean()); break;
@@ -182,9 +188,15 @@ public sealed class MainForm : Form
                     case "outputVolume": s.OutputVolume = Math.Clamp(p.Value.GetDouble(), 0, 2); break;
                     case "checkUpdates": s.CheckUpdates = p.Value.GetBoolean(); break;
                     case "setupDone": s.SetupDone = p.Value.GetBoolean(); break;
+                    case "team": s.Team = Teams.Get(p.Value.GetString())?.Id ?? s.Team; break;
                 }
             }
         });
+    }
+
+    private void Report(string? error)
+    {
+        if (error != null) Post(new { type = "error", message = error });
     }
 
     // ---------- Mises à jour ----------

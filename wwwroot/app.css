@@ -341,3 +341,19 @@ table.stats td { padding: 8px; border-bottom: 1px solid #383a40; font-variant-nu
 .wz-step.on span { background: var(--accent); color: #fff; }
 .wz-step.done span { background: var(--green); color: #fff; }
 .modal.wz .textin, .modal.wz .select { background: var(--bg-rail); width: 100%; }
+
+/* Équipes, salons verrouillés, glisser-déposer */
+.tdot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; display: inline-block; box-shadow: inset 0 0 0 1px rgba(255,255,255,.25); vertical-align: -1px; margin-right: 2px; }
+.ch .lock { display: flex; }
+.ch.locked .name { opacity: .6; }
+.ch.drop-on { background: var(--accent); color: #fff; }
+.ch.drop-on .tdot { box-shadow: inset 0 0 0 1px #fff; }
+[draggable="true"] { -webkit-user-drag: element; }
+.teams { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.team { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: var(--radius); background: var(--bg-side); border: 2px solid transparent; cursor: pointer; font-weight: 600; color: var(--header); }
+.team:hover { background: #393c41; }
+.team.on { border-color: var(--accent); }
+.team .dot { width: 24px; height: 24px; border-radius: 50%; flex-shrink: 0; }
+.modal.wz .team { background: var(--bg-rail); }
+.dlg-text { color: var(--text); margin: -4px 0 8px; line-height: 1.4; }
+.main-header .topic svg { vertical-align: -2px; }

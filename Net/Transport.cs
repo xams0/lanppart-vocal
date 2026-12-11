@@ -59,7 +59,7 @@ public sealed class VoiceSocket : IDisposable
 
 public sealed class Beacon
 {
-    public string T { get; set; } = "hello"; // hello | bye
+    public string T { get; set; } = "hello"; // hello | bye | move
     public uint Id { get; set; }
     public string Name { get; set; } = "";
     public string Color { get; set; } = "";
@@ -70,7 +70,16 @@ public sealed class Beacon
     public double TxMs { get; set; }
     public string Codec { get; set; } = "";
     public bool Ns { get; set; }
-    public List<string> Channels { get; set; } = new();
+    /// <summary>1.0 / 1.1 : noms des salons (ignoré désormais, gardé pour lire les anciennes versions).</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? Channels { get; set; }
+    // 1.2+
+    public string? Team { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public List<LanppartVocal.Engine.VoiceChannel>? Rooms { get; set; }
+    /// <summary>« move » : joueur à déplacer et salon de destination.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public uint Target { get; set; }
 }
 
 /// <summary>
@@ -133,7 +142,7 @@ public sealed class Discovery : IDisposable
 
     private void RxLoop()
     {
-        var buf = new byte[8192];
+        var buf = new byte[65536];
         EndPoint from = new IPEndPoint(IPAddress.Any, 0);
         while (_running)
         {

@@ -19,6 +19,7 @@ public sealed class Peer
     public SocketAddress Address = new IPEndPoint(IPAddress.Loopback, 0).Serialize();
     public long AddressSeenTicks;
     public string? Channel;
+    public string? Team;
     public bool Muted, Deafened, Ns;
     public double TxMs;
     public string Codec = "";
@@ -61,6 +62,9 @@ public sealed class VoiceEngine : IDisposable
     public bool NoiseAvailable { get; }
 
     public event Action<ChatMessage>? ChatReceived;
+    /// <summary>Quelqu'un nous a déplacé (nom de l'auteur, nom du salon).</summary>
+    public event Action<string, string>? Moved;
+    private long _maxVersion;
 
     // Pipeline d'entrée (thread capture uniquement)
     private NoiseSuppressor? _ns;
@@ -95,7 +99,9 @@ public sealed class VoiceEngine : IDisposable
         _voice = new VoiceSocket(OnVoicePacket);
         _discovery = new Discovery(Settings.DiscoveryPort, OnBeacon);
         StartAudio();
-        if (Settings.LastChannel != null && Settings.Channels.Contains(Settings.LastChannel)) Channel = Settings.LastChannel;
+        // À chaque lancement on arrive dans « Général ».
+        if (Live(ChannelBook.GeneralId) != null) Channel = ChannelBook.GeneralId;
+        foreach (var c in Settings.VoiceChannels) _maxVersion = Math.Max(_maxVersion, c.V);
         _timer = new System.Threading.Timer(_ => Tick(), null, 0, 1000);
     }
 
@@ -372,6 +378,17 @@ public sealed class VoiceEngine : IDisposable
                 if (_peers.Remove(b.Id)) Publish();
                 return;
             }
+            if (b.T == "move")
+            {
+                if (b.Target == Settings.UserId && b.Ch != null && b.Ch != Channel)
+                {
+                    string who = _peers.TryGetValue(b.Id, out var mover) ? mover.Name : "Quelqu'un";
+                    string dest = b.Ch;
+                    // Hors du verrou : Join annonce et sauvegarde.
+                    ThreadPool.QueueUserWorkItem(_ => { if (Join(dest) == null) Moved?.Invoke(who, Live(dest)?.Name ?? ""); });
+                }
+                return;
+            }
             bool changed = false;
             if (!_peers.TryGetValue(b.Id, out var p))
             {
@@ -395,24 +412,151 @@ public sealed class VoiceEngine : IDisposable
             }
             else p.AddressSeenTicks = now;
 
-            if (p.Channel != b.Ch) { p.Stream.Reset(); changed = true; }
-            p.Name = b.Name; p.Color = b.Color; p.Channel = b.Ch;
+            // Les 1.0 / 1.1 annoncent le nom du salon, les 1.2+ son identifiant.
+            string? ch = b.Rooms != null ? b.Ch : b.Ch == null ? null : Settings.VoiceChannels.FirstOrDefault(c => !c.Deleted && c.Name == b.Ch)?.Id ?? "legacy:" + b.Ch;
+            if (p.Channel != ch) { p.Stream.Reset(); changed = true; }
+            string? team = Teams.Get(b.Team)?.Id;
+            if (p.Team != team) { p.Team = team; changed = true; }
+            p.Name = b.Name; p.Color = b.Color; p.Channel = ch;
             p.Muted = b.Mute; p.Deafened = b.Deaf; p.TxMs = b.TxMs; p.Codec = b.Codec; p.Ns = b.Ns;
             p.LastSeenTicks = now;
 
-            foreach (var c in b.Channels)
-            {
-                if (!string.IsNullOrWhiteSpace(c) && c.Length <= 40 && !Settings.Channels.Contains(c) && Settings.Channels.Count < 50)
-                {
-                    Settings.Channels.Add(c);
-                    changed = true;
-                }
-            }
+            if (b.Rooms != null && MergeChannels(b.Rooms)) changed = true;
             if (changed) Publish();
         }
+        // Notre salon vient d'être supprimé par quelqu'un : retour dans Général.
+        if (Channel != null && Live(Channel) == null) ThreadPool.QueueUserWorkItem(_ => Join(ChannelBook.GeneralId));
     }
 
-    private string[] ChannelList() { lock (_lock) return Settings.Channels.ToArray(); }
+    // ------------------------------------------------------------------ Salons répliqués
+
+    /// <summary>Fusionne la liste reçue d'un pair (appelé sous _lock). Renvoie true si quelque chose a changé.</summary>
+    private bool MergeChannels(List<VoiceChannel> incoming)
+    {
+        bool changed = false;
+        var list = Settings.VoiceChannels;
+        foreach (var c in incoming)
+        {
+            if (c == null || !c.IsValid()) continue;
+            var local = list.FirstOrDefault(x => x.Id == c.Id);
+            if (local == null)
+            {
+                if (!c.Deleted && list.Count(x => !x.Deleted) >= ChannelBook.MaxLive + 20) continue;
+                list.Add(c.Clone());
+                changed = true;
+            }
+            else if (c.NewerThan(local))
+            {
+                list[list.IndexOf(local)] = c.Clone();
+                changed = true;
+            }
+            _maxVersion = Math.Max(_maxVersion, c.V);
+        }
+        if (changed)
+        {
+            PruneTombstones();
+            Settings.Save();
+        }
+        return changed;
+    }
+
+    private void PruneTombstones()
+    {
+        var dead = Settings.VoiceChannels.Where(c => c.Deleted).OrderBy(c => c.V).ToList();
+        for (int i = 0; i < dead.Count - ChannelBook.MaxTombstones; i++) Settings.VoiceChannels.Remove(dead[i]);
+    }
+
+    private VoiceChannel? Live(string? id)
+    {
+        if (id == null) return null;
+        lock (_lock) return Settings.VoiceChannels.FirstOrDefault(c => c.Id == id && !c.Deleted);
+    }
+
+    private List<VoiceChannel> LiveChannels()
+    {
+        lock (_lock) return Settings.VoiceChannels.Where(c => !c.Deleted).OrderBy(c => c.Order).ThenBy(c => c.Id, StringComparer.Ordinal).Select(c => c.Clone()).ToList();
+    }
+
+    /// <summary>Applique une modification locale à un salon avec une version plus récente que tout ce qu'on a vu.</summary>
+    private string? EditChannel(string id, Action<VoiceChannel> change)
+    {
+        lock (_lock)
+        {
+            var c = Settings.VoiceChannels.FirstOrDefault(x => x.Id == id && !x.Deleted);
+            if (c == null) return "Ce salon n'existe plus.";
+            var n = c.Clone();
+            change(n);
+            n.V = NextVersion();
+            n.By = Settings.UserId;
+            Settings.VoiceChannels[Settings.VoiceChannels.IndexOf(c)] = n;
+            PruneTombstones();
+            Settings.Save();
+        }
+        Announce();
+        return null;
+    }
+
+    private long NextVersion()
+    {
+        _maxVersion = Math.Max(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), _maxVersion + 1);
+        return _maxVersion;
+    }
+
+    private static string? CleanName(string? name)
+    {
+        name = name?.Trim();
+        return string.IsNullOrEmpty(name) ? null : name.Length > 40 ? name[..40] : name;
+    }
+
+    public string? CreateChannel(string name)
+    {
+        var n = CleanName(name);
+        if (n == null) return "Nom de salon vide.";
+        lock (_lock)
+        {
+            if (Settings.VoiceChannels.Count(c => !c.Deleted) >= ChannelBook.MaxLive) return $"Maximum {ChannelBook.MaxLive} salons.";
+            long v = NextVersion();
+            Settings.VoiceChannels.Add(new VoiceChannel { Id = "c-" + Guid.NewGuid().ToString("N")[..10], Name = n, Order = v, V = v, By = Settings.UserId });
+            Settings.Save();
+        }
+        Announce();
+        return null;
+    }
+
+    public string? RenameChannel(string id, string name)
+    {
+        var n = CleanName(name);
+        return n == null ? "Nom de salon vide." : EditChannel(id, c => c.Name = n);
+    }
+
+    public string? DeleteChannel(string id)
+    {
+        if (id == ChannelBook.GeneralId) return "Le salon Général ne peut pas être supprimé.";
+        var err = EditChannel(id, c => { c.Deleted = true; c.LockTeam = null; });
+        if (err == null && Channel == id) Join(ChannelBook.GeneralId);
+        return err;
+    }
+
+    public string? SetChannelLock(string id, bool locked)
+    {
+        if (locked && id == ChannelBook.GeneralId) return "Le salon Général reste ouvert à tous.";
+        if (locked && Teams.Get(Settings.Team) == null) return "Choisis d'abord ton équipe (Paramètres > Mon profil).";
+        return EditChannel(id, c => c.LockTeam = locked ? Settings.Team : null);
+    }
+
+    /// <summary>Déplace un joueur (glisser-déposer). Le PC du joueur applique lui-même le déplacement et le verrou.</summary>
+    public string? MoveUser(uint userId, string channelId)
+    {
+        var c = Live(channelId);
+        if (c == null) return "Ce salon n'existe plus.";
+        if (userId == Settings.UserId) return Join(channelId);
+        var p = Find(userId);
+        if (p == null) return "Joueur introuvable.";
+        if (c.LockTeam != null && c.LockTeam != p.Team) return $"{c.Name} est réservé à l'équipe {Teams.Get(c.LockTeam)!.Name}.";
+        var b = new Beacon { T = "move", Id = Settings.UserId, Name = Settings.Name, Target = userId, Ch = channelId };
+        for (int k = 0; k < 3; k++) _discovery?.Announce(b); // UDP : envoyé 3 fois, Join est idempotent
+        return null;
+    }
 
     private void Publish() => _snapshot = _peers.Values.OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
 
@@ -451,33 +595,40 @@ public sealed class VoiceEngine : IDisposable
             TxMs = Math.Round(TxLatencyMs, 2),
             Codec = Settings.Codec,
             Ns = Settings.NoiseSuppression,
-            Channels = ChannelList().ToList()
+            Team = Settings.Team,
+            Rooms = AllChannelsCopy()
         });
+    }
+
+    private List<VoiceChannel> AllChannelsCopy()
+    {
+        lock (_lock) return Settings.VoiceChannels.Select(c => c.Clone()).ToList();
     }
 
     // ------------------------------------------------------------------ Commandes UI
 
-    public void Join(string? channel)
+    /// <summary>Rejoint un salon (null = quitter). Renvoie un message d'erreur, ou null si c'est fait.</summary>
+    public string? Join(string? channel)
     {
-        if (channel != null && !Settings.Channels.Contains(channel)) return;
+        if (channel != null)
+        {
+            var c = Live(channel);
+            if (c == null) return "Ce salon n'existe plus.";
+            if (c.LockTeam != null && c.LockTeam != Settings.Team)
+                return $"{c.Name} est réservé à l'équipe {Teams.Get(c.LockTeam)!.Name}.";
+        }
+        if (Channel == channel) return null;
         Channel = channel;
         foreach (var p in _snapshot) p.Stream.Reset();
         Settings.LastChannel = channel;
         Settings.Save();
         Announce();
+        return null;
     }
 
     public void SetMuted(bool m) { Settings.Muted = m; if (!m && Settings.Deafened) Settings.Deafened = false; Settings.Save(); Announce(); }
     public void SetDeafened(bool d) { Settings.Deafened = d; Settings.Save(); Announce(); }
 
-    public void CreateChannel(string name)
-    {
-        name = name.Trim();
-        if (name.Length == 0 || name.Length > 40) return;
-        lock (_lock) { if (!Settings.Channels.Contains(name)) Settings.Channels.Add(name); }
-        Settings.Save();
-        Announce();
-    }
 
     public void SetPeerVolume(uint id, float v)
     {
@@ -551,6 +702,7 @@ public sealed class VoiceEngine : IDisposable
             name = p.Name,
             color = p.Color,
             channel = p.Channel,
+            team = p.Team,
             muted = p.Muted,
             deafened = p.Deafened,
             speaking = p.Channel == Channel && Channel != null && p.Stream.IsSpeaking(now),
@@ -574,6 +726,7 @@ public sealed class VoiceEngine : IDisposable
                 id = Settings.UserId,
                 name = Settings.Name,
                 color = Settings.Color,
+                team = Settings.Team,
                 channel = Channel,
                 muted = Settings.Muted,
                 deafened = Settings.Deafened,
@@ -586,7 +739,7 @@ public sealed class VoiceEngine : IDisposable
                 rxMs = Math.Round(rxSide, 2)
             },
             peers,
-            channels = ChannelList(),
+            channels = LiveChannels().Select(c => new { id = c.Id, name = c.Name, team = c.Team, lockTeam = c.LockTeam }),
             audio = new
             {
                 error = AudioError,

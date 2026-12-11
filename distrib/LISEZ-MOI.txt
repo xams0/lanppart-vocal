@@ -44,7 +44,14 @@ Conseils pour la latence la plus basse
 
 Fonctionnalités
 ---------------
-Salons vocaux (création avec +), salon texte #général, muet / sourdine,
+Équipes : Rouge, Vert, Bleu, Jaune, Blanc, Noir, Rose (choisie au premier
+lancement, modifiable dans Mon profil). Chaque équipe a son salon vocal.
+Salons vocaux : création avec +, clic droit pour renommer, supprimer ou
+réserver le salon à son équipe (cadenas). Glisser-déposer un joueur sur un
+salon pour l'y déplacer. Au lancement, tout le monde arrive dans Général.
+Les changements de salons se propagent tout seuls à tous les PC (version 1.2
+minimum sur chaque PC).
+Salon texte #général, muet / sourdine,
 push-to-talk global (fonctionne en jeu, boutons latéraux de souris acceptés),
 détection de voix avec seuil, volume et mute par personne (clic droit),
 ping et latence par personne, statistiques réseau.

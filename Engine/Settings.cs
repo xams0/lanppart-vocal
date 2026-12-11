@@ -37,7 +37,15 @@ public sealed class AppSettings
     public bool Deafened { get; set; }
     public string? LastChannel { get; set; }
 
-    public List<string> Channels { get; set; } = new() { "Général", "Équipe 1", "Équipe 2", "AFK" };
+    /// <summary>Équipe choisie au premier lancement (rouge, vert, bleu, jaune, blanc, noir, rose).</summary>
+    public string? Team { get; set; }
+
+    /// <summary>Salons vocaux répliqués sur le réseau (pierres tombales comprises).</summary>
+    public List<VoiceChannel> VoiceChannels { get; set; } = new();
+
+    /// <summary>Ancien format (1.0 / 1.1) : simples noms. Lu une fois pour la migration, plus jamais écrit.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? Channels { get; set; }
     public Dictionary<string, double> PeerVolumes { get; set; } = new();
     public HashSet<string> PeerMutes { get; set; } = new();
 
@@ -63,7 +71,15 @@ public sealed class AppSettings
         catch { s = new(); }
         s.FilePath = file;
         if (s.UserId == 0) s.UserId = (uint)Random.Shared.NextInt64(1, uint.MaxValue);
-        if (s.Channels.Count == 0) s.Channels.Add("Général");
+        if (s.VoiceChannels.Count == 0)
+        {
+            s.VoiceChannels = ChannelBook.Defaults();
+            if (s.Channels != null) s.VoiceChannels.AddRange(ChannelBook.FromLegacy(s.Channels));
+        }
+        s.VoiceChannels.RemoveAll(c => !c.IsValid());
+        if (!s.VoiceChannels.Any(c => c.Id == ChannelBook.GeneralId)) s.VoiceChannels.Insert(0, ChannelBook.Defaults()[0]);
+        s.Channels = null;
+        if (Teams.Get(s.Team) == null) s.Team = null;
         s.Save();
         return s;
     }
