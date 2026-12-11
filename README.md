@@ -4,7 +4,11 @@ Vocal LAN ultra basse latence pour les événements Lanppart 3, façon Discord, 
 
 - **Pair-à-pair** : découverte automatique par broadcast UDP (port 47800), voix envoyée directement de PC à PC.
 - **Latence** : PCM16 brut ou Opus 2,5 ms, WASAPI exclusif, jitter buffer adaptatif. Profils Ultra (< 10 ms), Compétitif, Qualité (réduction de bruit RNNoise) et Wi-Fi.
-- **Interface** : salons vocaux, salon texte, push-to-talk global, volume et mute par personne, ping et stats réseau.
+- **Équipes** : Rouge, Vert, Bleu, Jaune, Blanc, Noir, Rose, chacune avec son salon vocal et son salon textuel.
+- **Salons vocaux** : créer, renommer, supprimer, réserver à son équipe, glisser-déposer des joueurs. Synchronisés entre tous les PC sans serveur.
+- **Salons textuels** : texte et images, historique enregistré sur chaque PC et resynchronisé entre PC.
+- **Notifications** : bulle sans vol de focus et sons mélangés dans le flux audio, désactivables.
+- **Interface** : façon Discord, push-to-talk global, volume et mute par personne, ping et stats réseau.
 - Aucune mise à jour automatique, aucune connexion à internet.
 
 ## Utilisation
