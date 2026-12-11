@@ -85,6 +85,8 @@ public sealed class AppSettings
         }
         s.VoiceChannels.RemoveAll(c => !c.IsValid());
         if (!s.VoiceChannels.Any(c => c.Id == ChannelBook.GeneralId)) s.VoiceChannels.Insert(0, ChannelBook.Defaults()[0]);
+        // 1.4 : salon Admin ajouté aux listes existantes (version 0 : toute modification venue du réseau l'emporte).
+        if (!s.VoiceChannels.Any(c => c.Id == ChannelBook.AdminChannelId)) s.VoiceChannels.Add(ChannelBook.AdminChannel(Teams.All.Length));
         s.Channels = null;
         if (Teams.Get(s.Team) == null) s.Team = null;
         s.Save();

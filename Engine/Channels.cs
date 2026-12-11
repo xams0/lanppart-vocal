@@ -18,7 +18,12 @@ public static class Teams
         new("blanc", "Blanc", "#f2f3f5"),
         new("noir", "Noir", "#16171a"),
         new("rose", "Rose", "#ec4899"),
+        // Couleur « arc-en-ciel » : cette valeur sert de repère, l'interface et les bulles dessinent un dégradé.
+        new(AdminsId, "Admins", RainbowColor),
     };
+
+    public const string AdminsId = "admins";
+    public const string RainbowColor = "#b14dff";
 
     public static Team? Get(string? id) => id == null ? null : All.FirstOrDefault(t => t.Id == id);
 }
@@ -63,9 +68,18 @@ public static class ChannelBook
     {
         var l = new List<VoiceChannel> { new() { Id = GeneralId, Name = "Général", Order = 0 } };
         int o = 1;
-        foreach (var t in Teams.All) l.Add(new() { Id = "team-" + t.Id, Name = t.Name, Team = t.Id, Order = o++ });
+        foreach (var t in Teams.All) l.Add(t.Id == Teams.AdminsId ? AdminChannel(o++) : new() { Id = "team-" + t.Id, Name = t.Name, Team = t.Id, Order = o++ });
         return l;
     }
+
+    public const string AdminChannelId = "team-" + Teams.AdminsId;
+
+    /// <summary>Salon Admin : réservé aux Admins et invisible pour les autres équipes.</summary>
+    public static VoiceChannel AdminChannel(long order) =>
+        new() { Id = AdminChannelId, Name = "Admin", Team = Teams.AdminsId, LockTeam = Teams.AdminsId, Order = order };
+
+    /// <summary>Salon caché : réservé aux Admins (les autres équipes ne le voient pas dans la liste).</summary>
+    public static bool IsHiddenFrom(VoiceChannel c, string? team) => c.LockTeam == Teams.AdminsId && team != Teams.AdminsId;
 
     /// <summary>
     /// Reprend les salons créés en 1.0 / 1.1 (simples noms). Les anciens salons par défaut et les doublons

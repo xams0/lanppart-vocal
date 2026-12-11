@@ -1,3 +1,4 @@
+using LanppartVocal.Engine;
 using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
 
@@ -16,7 +17,7 @@ internal sealed class Notifier
     public void Show(string title, string text, string color)
     {
         while (_open.Count >= MaxVisible) _open[0].Close();
-        var b = new Bubble(title, text, ParseColor(color));
+        var b = new Bubble(title, text, ParseColor(color), string.Equals(color, Teams.RainbowColor, StringComparison.OrdinalIgnoreCase));
         b.FormClosed += (_, _) => { _open.Remove(b); Layout(); };
         _open.Add(b);
         Layout();
@@ -53,7 +54,23 @@ internal sealed class Notifier
         private const uint SwpNoSize = 0x1, SwpNoMove = 0x2, SwpNoActivate = 0x10;
         private const int SwShowNoActivate = 4;
 
-        public Bubble(string title, string text, Color accent)
+        private readonly bool _rainbow;
+
+        /// <summary>Dégradé arc-en-ciel (équipe Admins), dessiné une seule fois à l'affichage.</summary>
+        private static LinearGradientBrush Rainbow(Rectangle r, float angle)
+        {
+            var b = new LinearGradientBrush(r, Color.Red, Color.Violet, angle);
+            b.InterpolationColors = new ColorBlend
+            {
+                Colors = new[] { Color.FromArgb(0xff, 0x3b, 0x3b), Color.FromArgb(0xff, 0x9f, 0x1a), Color.FromArgb(0xff, 0xe1, 0x1a), Color.FromArgb(0x2b, 0xd9, 0x6b), Color.FromArgb(0x2b, 0x9b, 0xff), Color.FromArgb(0x8b, 0x5c, 0xf6), Color.FromArgb(0xff, 0x3b, 0xd4) },
+                Positions = new[] { 0f, 1 / 6f, 2 / 6f, 3 / 6f, 4 / 6f, 5 / 6f, 1f },
+            };
+            return b;
+        }
+
+        public Bubble(string title, string text, Color accent, bool rainbow = false) : this(title, text, accent) => _rainbow = rainbow;
+
+        private Bubble(string title, string text, Color accent)
         {
             _title = title; _text = text; _accent = accent;
             FormBorderStyle = FormBorderStyle.None;
@@ -93,14 +110,16 @@ internal sealed class Notifier
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
-            using (var bar = new SolidBrush(_accent)) g.FillRectangle(bar, 0, 0, 4, H);
+            if (_rainbow) { using (var rb = Rainbow(new Rectangle(0, 0, 4, H), 90f)) g.FillRectangle(rb, 0, 0, 4, H); }
+            else using (var bar = new SolidBrush(_accent)) g.FillRectangle(bar, 0, 0, 4, H);
 
             // Pastille avec l'initiale, à la couleur de la personne (lettre sombre sur couleur claire).
             var av = new Rectangle(16, (H - 40) / 2, 40, 40);
-            using (var b = new SolidBrush(_accent)) g.FillEllipse(b, av);
+            if (_rainbow) { using (var rb = Rainbow(av, 45f)) g.FillEllipse(rb, av); }
+            else using (var b = new SolidBrush(_accent)) g.FillEllipse(b, av);
             double lum = (0.299 * _accent.R + 0.587 * _accent.G + 0.114 * _accent.B) / 255;
-            if (lum < 0.12) using (var p = new Pen(Color.FromArgb(90, 255, 255, 255))) g.DrawEllipse(p, av);
-            var fg = lum > 0.62 ? Color.FromArgb(0x1e, 0x1f, 0x22) : Color.White;
+            if (!_rainbow && lum < 0.12) using (var p = new Pen(Color.FromArgb(90, 255, 255, 255))) g.DrawEllipse(p, av);
+            var fg = !_rainbow && lum > 0.62 ? Color.FromArgb(0x1e, 0x1f, 0x22) : Color.White;
             string initial = _title.Length > 0 ? _title[..1].ToUpperInvariant() : "?";
             using (var f = new Font("Segoe UI Semibold", 13f))
                 TextRenderer.DrawText(g, initial, f, av, fg, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);

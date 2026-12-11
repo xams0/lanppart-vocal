@@ -73,6 +73,8 @@ public sealed class VoiceEngine : IDisposable
     public event Action<string>? ImageReady;
     /// <summary>Un joueur vient d'entrer dans mon salon vocal (nom, couleur, nom du salon).</summary>
     public event Action<string, string, string>? PeerJoinedMyChannel;
+    /// <summary>Un joueur vient de quitter mon salon vocal (ou d'éteindre l'appli).</summary>
+    public event Action<string>? PeerLeftMyChannel;
     /// <summary>Quelqu'un nous a déplacé (nom de l'auteur, nom du salon).</summary>
     public event Action<string, string>? Moved;
     private long _maxVersion;
@@ -99,35 +101,35 @@ public sealed class VoiceEngine : IDisposable
     // Sons de notification, mélangés dans la sortie (fonctionne aussi en sortie exclusive).
     private volatile float[]? _cue;
     private int _cuePos;
-    private static readonly float[] CueJoin = Tones((587.33, 0.085), (880.0, 0.13));
-    private static readonly float[] CueText = Tones((1174.66, 0.05), (1567.98, 0.09));
+    // Sons d'interface (SoundDesign\*.mp3 convertis une fois pour toutes en PCM 16 bits mono 48 kHz, intégrés à l'exe) :
+    // chargés une seule fois au démarrage, rien n'est décodé pendant les parties.
+    private static readonly Dictionary<string, float[]> Cues = new[] { "message", "join", "leave", "admin" }.ToDictionary(k => k, LoadCue);
 
-    /// <summary>Notes courtes avec attaque douce et décroissance, mono 48 kHz.</summary>
-    private static float[] Tones(params (double Hz, double Sec)[] notes)
+    private static float[] LoadCue(string name)
     {
-        const int rate = 48000;
-        var list = new List<float>();
-        foreach (var (hz, sec) in notes)
-        {
-            int n = (int)(sec * rate);
-            for (int i = 0; i < n; i++)
-            {
-                double t = (double)i / rate;
-                double env = Math.Min(1, t / 0.004) * Math.Exp(-t * 18);
-                double s = Math.Sin(2 * Math.PI * hz * t) + 0.25 * Math.Sin(4 * Math.PI * hz * t);
-                list.Add((float)(0.16 * env * s));
-            }
-            list.AddRange(new float[rate / 100]); // 10 ms de silence entre les notes
-        }
-        return list.ToArray();
+        using var s = typeof(VoiceEngine).Assembly.GetManifestResourceStream($"sounds.{name}.pcm");
+        if (s == null) return Array.Empty<float>();
+        using var ms = new MemoryStream();
+        s.CopyTo(ms);
+        var bytes = ms.GetBuffer().AsSpan(0, (int)ms.Length);
+        var pcm = new float[bytes.Length / 2];
+        for (int i = 0; i < pcm.Length; i++) pcm[i] = BitConverter.ToInt16(bytes.Slice(i * 2, 2)) / 32768f;
+        return pcm;
     }
 
-    /// <summary>Joue « join » ou « text » dans le casque (sauf en sourdine).</summary>
+    /// <summary>Joue un son d'interface dans le casque : message, join, leave ou admin (sauf en sourdine).</summary>
     public void PlayCue(string kind)
     {
-        if (!Settings.NotifySounds || Settings.Deafened) return;
+        if (!Settings.NotifySounds || Settings.Deafened || !Cues.TryGetValue(kind, out var cue) || cue.Length == 0) return;
+        _cue = null;
         _cuePos = 0;
-        _cue = kind == "join" ? CueJoin : CueText;
+        _cue = cue;
+    }
+
+    /// <summary>Ce joueur est-il dans l'équipe Admins ?</summary>
+    public bool IsAdmin(uint id)
+    {
+        lock (_lock) return _peers.TryGetValue(id, out var p) && p.Team == Teams.AdminsId;
     }
 
     public VoiceEngine(AppSettings settings)
@@ -441,7 +443,11 @@ public sealed class VoiceEngine : IDisposable
         {
             if (b.T == "bye")
             {
-                if (_peers.Remove(b.Id)) Publish();
+                if (_peers.Remove(b.Id, out var gone))
+                {
+                    if (gone.Channel != null && gone.Channel == Channel) LeftMine(gone.Name);
+                    Publish();
+                }
                 return;
             }
             if (b.T == "move")
@@ -490,6 +496,7 @@ public sealed class VoiceEngine : IDisposable
                     string who = b.Name, color = b.Color, chName = Settings.VoiceChannels.FirstOrDefault(c => c.Id == ch)?.Name ?? "";
                     ThreadPool.QueueUserWorkItem(_ => PeerJoinedMyChannel?.Invoke(who, color, chName));
                 }
+                else if (p.Channel != null && p.Channel == Channel) LeftMine(b.Name);
             }
             p.SyncPort = b.Sp;
             string? team = Teams.Get(b.Team)?.Id;
@@ -619,6 +626,7 @@ public sealed class VoiceEngine : IDisposable
     {
         if (locked && id == ChannelBook.GeneralId) return "Le salon Général reste ouvert à tous.";
         if (locked && Teams.Get(Settings.Team) == null) return "Choisis d'abord ton équipe (Paramètres > Mon profil).";
+        if (id == ChannelBook.AdminChannelId) return "Le salon Admin reste réservé aux Admins et caché des autres équipes.";
         return EditChannel(id, c => c.LockTeam = locked ? Settings.Team : null);
     }
 
@@ -636,6 +644,8 @@ public sealed class VoiceEngine : IDisposable
         return null;
     }
 
+    private void LeftMine(string who) => ThreadPool.QueueUserWorkItem(_ => PeerLeftMyChannel?.Invoke(who));
+
     private void Publish() => _snapshot = _peers.Values.OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
 
     private void Tick()
@@ -644,7 +654,8 @@ public sealed class VoiceEngine : IDisposable
         lock (_lock)
         {
             var dead = _peers.Values.Where(p => now - p.LastSeenTicks > Stopwatch.Frequency * 4).Select(p => p.Id).ToList();
-            foreach (var id in dead) _peers.Remove(id);
+            foreach (var id in dead)
+                if (_peers.Remove(id, out var gone) && gone.Channel != null && gone.Channel == Channel) LeftMine(gone.Name);
             if (dead.Count > 0) Publish();
         }
         Announce();

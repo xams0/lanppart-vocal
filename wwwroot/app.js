@@ -56,7 +56,11 @@ const lum = (hex) => {
   const n = parseInt(m[1], 16);
   return (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
 };
-const avStyle = (c) => `background:${esc(c)};${lum(c) > 0.62 ? "color:#1e1f22;" : ""}${lum(c) < 0.12 ? "outline:1px solid rgba(255,255,255,.35);outline-offset:-1px;" : ""}`;
+const RAINBOW_HEX = "#b14dff";
+const RAINBOW = "linear-gradient(135deg,#ff3b3b,#ff9f1a,#ffe11a,#2bd96b,#2b9bff,#8b5cf6,#ff3bd4)";
+const isRainbow = (c) => String(c || "").toLowerCase() === RAINBOW_HEX;
+const paint = (c) => (isRainbow(c) ? `background:${RAINBOW}` : `background:${esc(c)}`);
+const avStyle = (c) => isRainbow(c) ? `background:${RAINBOW};text-shadow:0 1px 2px rgba(0,0,0,.45);` : `background:${esc(c)};${lum(c) > 0.62 ? "color:#1e1f22;" : ""}${lum(c) < 0.12 ? "outline:1px solid rgba(255,255,255,.35);outline-offset:-1px;" : ""}`;
 const av = (p, size, extra = "") =>
   `<div class="av s${size} ${extra}" style="${avStyle(p.color)}" data-sp="${p.id}">${initial(p.name)}${extra.includes("dot") ? '<span class="status-dot"></span>' : ""}</div>`;
 const fmtMs = (v) => (v < 0 || v == null ? "—" : v < 10 ? v.toFixed(1) + " ms" : Math.round(v) + " ms");
@@ -74,6 +78,7 @@ function me() { return ST ? ST.self : null; }
 const chById = (id) => (ST ? ST.channels.find((c) => c.id === id) : null);
 const chName = (id) => { const c = chById(id); return c ? c.name : String(id || "").startsWith("legacy:") ? id.slice(7) + " (ancienne version)" : "?"; };
 const teamOf = (id) => teams.find((t) => t.id === id) || null;
+const hiddenCh = (c) => !!c && c.lockTeam === "admins" && (S && S.team) !== "admins";
 const canJoin = (c) => !!c && (!c.lockTeam || c.lockTeam === (S && S.team));
 const userById = (id) => { const s = me(); return String(s.id) === String(id) ? s : ST.peers.find((p) => String(p.id) === String(id)); };
 function textChannels() {
@@ -90,7 +95,7 @@ function addMessages(ch, list) {
   arr.sort((a, b) => a.ts - b.ts);
   if (arr.length > 3000) arr.splice(0, arr.length - 3000);
 }
-const tdot = (t) => (t ? `<span class="tdot" style="background:${t.color}" title="Équipe ${esc(t.name)}"></span>` : "");
+const tdot = (t) => (t ? `<span class="tdot" style="${paint(t.color)}" title="Équipe ${esc(t.name)}"></span>` : "");
 function teamPicker(sel, attr) {
   return `<div class="teams">${teams.map((t) => `<div class="team ${sel === t.id ? "on" : ""}" ${attr}="${t.id}"><span class="dot" style="${avStyle(t.color)}"></span>${esc(t.name)}</div>`).join("")}</div>`;
 }
@@ -141,10 +146,11 @@ function renderChannels() {
     ${textChannels().map((c) => `<div class="ch ${view.type === "text" && view.ch === c.id ? "selected" : ""} ${unread.has(c.id) ? "unread" : ""}" data-text="${c.id}">${I.hash}${tdot(c.team)}<span class="name">${esc(c.name)}</span></div>`).join("")}
     <div class="cat"><span>Salons vocaux</span><button title="Créer un salon" data-act="newch">${I.plus}</button></div>`;
   for (const c of ST.channels) {
+    if (hiddenCh(c)) continue; // salon Admin : invisible pour les autres équipes
     const members = allIn(c.id);
     const sel = view.type === "voice" && view.ch === c.id;
     const lt = teamOf(c.lockTeam);
-    const lock = lt ? `<span class="lock" style="color:${lum(lt.color) < 0.12 ? "var(--muted)" : lt.color}" title="Réservé à l'équipe ${esc(lt.name)}">${I.lock}</span>` : "";
+    const lock = lt ? `<span class="lock" style="color:${isRainbow(lt.color) ? "#c58cff" : lum(lt.color) < 0.12 ? "var(--muted)" : lt.color}" title="Réservé à l'équipe ${esc(lt.name)}">${I.lock}</span>` : "";
     h += `<div class="ch ${sel ? "selected" : ""} ${canJoin(c) ? "" : "locked"}" data-voice="${esc(c.id)}" data-drop-ch="${esc(c.id)}" title="Clic droit : renommer, verrouiller, supprimer">${I.speaker}${tdot(teamOf(c.team))}<span class="name">${esc(c.name)}</span>${lock}${members.length ? `<span class="count">${members.length}</span>` : ""}</div>`;
     if (members.length) {
       h += `<div class="vmembers">`;
@@ -276,7 +282,7 @@ function renderMembers() {
   let h = `<div class="cat"><span>En ligne sur le LAN — ${list.length}</span></div>`;
   for (const p of list) {
     const t = teamOf(p.team);
-    const where = (t ? `${tdot(t)}${esc(t.name)} · ` : "") + (p.channel ? `🔊 ${esc(chName(p.channel))}` : "Pas en vocal");
+    const where = (t ? `${tdot(t)}${esc(t.name)} · ` : "") + (p.channel ? (hiddenCh(chById(p.channel)) ? "En vocal" : `🔊 ${esc(chName(p.channel))}`) : "Pas en vocal");
     h += `<div class="mem" draggable="true" data-drag-user="${p.id}" data-user="${p.id}">${av(p, 32, "dot")}<div class="col"><div class="nm">${esc(p.name)}${p.isMe ? " (toi)" : ""}</div><div class="sub">${where}</div></div></div>`;
   }
   if (!ST.peers.length) {
@@ -312,11 +318,16 @@ function updateDynamic() {
 
 /* ---------------- Paramètres ---------------- */
 const PRESETS = {
+  compet: { label: "Compétitif", target: "~15 ms", rec: true, desc: "Son brut, micro exclusif. Le son du jeu reste actif. Le réglage choisi pour la LAN.", v: { codec: "pcm", noiseSuppression: false, exclusiveCapture: true, exclusiveRender: false, jitterBaseMs: 1 } },
   ultra: { label: "Ultra", target: "< 10 ms", desc: "Son brut + micro et sortie en exclusif. Le son des autres applis est coupé sur ce casque.", v: { codec: "pcm", noiseSuppression: false, exclusiveCapture: true, exclusiveRender: true, jitterBaseMs: 1 } },
-  compet: { label: "Compétitif", target: "~15 ms", desc: "Son brut, micro exclusif. Le son du jeu reste actif. Recommandé en LAN filaire.", v: { codec: "pcm", noiseSuppression: false, exclusiveCapture: true, exclusiveRender: false, jitterBaseMs: 1 } },
   quality: { label: "Qualité", target: "~25 ms", desc: "Comme Compétitif + réduction de bruit IA (clavier, ventilos…).", v: { codec: "pcm", noiseSuppression: true, exclusiveCapture: true, exclusiveRender: false, jitterBaseMs: 1 } },
   wifi: { label: "Wi-Fi", target: "~35 ms", desc: "Compressé (Opus) + réduction de bruit + marge anti-coupures.", v: { codec: "opus", noiseSuppression: true, exclusiveCapture: false, exclusiveRender: false, jitterBaseMs: 8 } },
 };
+
+const REC_BADGE = `<div class="rec-badge">★ Conseillé par les admins</div>`;
+function presetCards(isOn, attr) {
+  return `<div class="presets">${Object.entries(PRESETS).map(([k, p]) => `<div class="preset ${p.rec ? "rec" : ""} ${isOn(k, p) ? "on" : ""}" ${attr}="${k}">${p.rec ? REC_BADGE : ""}<div class="t">${p.label}<em>${p.target}</em></div><div class="d">${p.desc}</div></div>`).join("")}</div>`;
+}
 
 function setS(values) {
   Object.assign(S, values);
@@ -362,11 +373,11 @@ function renderSettings() {
 }
 
 function tabProfile() {
-  const colors = ["#6d5dfc", "#3b82f6", "#06b6d4", "#10b981", "#84cc16", "#eab308", "#f97316", "#ef4444", "#ec4899", "#a855f7", "#64748b", "#78716c"];
+  const colors = [...(S.team === "admins" ? [RAINBOW_HEX] : []), "#6d5dfc", "#3b82f6", "#06b6d4", "#10b981", "#84cc16", "#eab308", "#f97316", "#ef4444", "#ec4899", "#a855f7", "#64748b", "#78716c"];
   return `<h2>Mon profil</h2>
     <div class="field"><h3>Pseudo</h3><input class="textin" id="sName" maxlength="32" value="${esc(S.name)}"><div class="note">Visible par tout le monde sur le réseau local.</div></div>
     <div class="field"><h3>Équipe</h3>${teamPicker(S.team, "data-team")}<div class="note">Changer d'équipe remet ton avatar à la couleur de l'équipe.</div></div>
-    <div class="field"><h3>Couleur de l'avatar</h3><div class="swatches">${colors.map((c) => `<div class="sw ${S.color === c ? "on" : ""}" style="background:${c}" data-color="${c}"></div>`).join("")}</div></div>
+    <div class="field"><h3>Couleur de l'avatar</h3><div class="swatches">${colors.map((c) => `<div class="sw ${S.color === c ? "on" : ""}" style="${paint(c)}" data-color="${c}"></div>`).join("")}</div></div>
     <div class="field"><h3>Aperçu</h3><div style="display:flex;align-items:center;gap:12px">${av({ id: "pv", name: S.name, color: S.color }, 80)}<div style="font-size:20px;font-weight:600;color:var(--header)">${esc(S.name)}</div></div></div>`;
 }
 
@@ -390,62 +401,52 @@ function tabNotif() {
       <div class="note">Seulement dans les salons textuels où tu as déjà écrit.</div></div>
       <button class="switch ${S.notifyChat ? "on" : ""}" data-sw="notifyChat"></button></div>
     <div class="switch-row"><div class="txt"><div class="ttl">Sons</div>
-      <div class="note">Un son quand quelqu'un rejoint ton salon vocal, un autre pour un message. Joués dans ton casque avec la voix (aussi en sortie exclusive), coupés en mode sourdine.</div></div>
+      <div class="note">Un son quand quelqu'un rejoint ou quitte ton salon vocal, un pour les messages et un spécial quand un Admin écrit. Joués dans ton casque avec la voix (aussi en sortie exclusive), coupés en mode sourdine.</div></div>
       <button class="switch ${S.notifySounds ? "on" : ""}" data-sw="notifySounds"></button></div>
-    <div style="display:flex;gap:8px"><button class="btn grey" data-act="testJoin">Tester : arrivée</button><button class="btn grey" data-act="testText">Tester : message</button></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn grey" data-act="testJoin">Tester : arrivée</button><button class="btn grey" data-act="testLeave">Tester : départ</button><button class="btn grey" data-act="testText">Tester : message</button><button class="btn grey" data-act="testAdmin">Tester : message admin</button></div>
     <div class="hr"></div>
-    <div class="note">Conçu pour ne rien coûter en jeu : la bulle est une fenêtre Windows classique, sans transparence ni animation, qui ne prend jamais le focus et disparaît au bout de 5 s. Les sons sont calculés une fois et mélangés dans le flux audio existant, sans latence ajoutée. Les bulles ne passent pas par-dessus un jeu en plein écran exclusif (limite de Windows) ; en plein écran fenêtré, elles apparaissent.</div>`;
+    <div class="note">Conçu pour ne rien coûter en jeu : la bulle est une fenêtre Windows classique, sans transparence ni animation, qui ne prend jamais le focus et disparaît au bout de 5 s. Les sons sont chargés une fois au démarrage et mélangés dans le flux audio existant, sans latence ajoutée. Les bulles ne passent pas par-dessus un jeu en plein écran exclusif (limite de Windows) ; en plein écran fenêtré, elles apparaissent.</div>`;
 }
 
 function updStatusText() {
   const st = updState && updState.status;
   if (st === "checking") return "Vérification…";
-  if (st === "downloading") return `Téléchargement de la mise à jour… ${updState.percent} %`;
-  if (st === "installing") return "Installation en cours, l'appli va redémarrer…";
   if (st === "none") return "Tu as la dernière version.";
-  if (st === "error" || st === "failed") return updState.message;
+  if (st === "error") return updState.message;
   return "";
 }
 
 function tabUpdates() {
-  const busy = updState && ["checking", "downloading", "installing"].includes(updState.status);
-  const err = updState && ["error", "failed"].includes(updState.status);
+  const st = upd && upd.status;
+  const busy = (updState && updState.status === "checking") || st === "downloading";
+  const err = updState && updState.status === "error";
+  let card = "";
+  if (st === "downloading") card = `<h3>Version ${esc(upd.version)}</h3><div>Téléchargement en arrière-plan… ${upd.percent} %</div><div class="note">Débit limité pour ne pas gêner les parties.</div>`;
+  else if (st === "ready") card = `<h3>Version ${esc(upd.version)} prête</h3><div>Elle s'installe toute seule au prochain lancement de Lanppart Vocal.</div>
+      <div style="display:flex;gap:8px;margin-top:12px"><button class="btn green" data-act="restartNow">Redémarrer maintenant</button><button class="btn link" data-act="updPage">Nouveautés</button></div>`;
+  else if (st === "next") card = `<h3>Version ${esc(upd.version)} disponible</h3><div>Elle s'installera au prochain lancement de Lanppart Vocal.</div>
+      <div style="display:flex;gap:8px;margin-top:12px"><button class="btn green" data-act="restartNow">Redémarrer maintenant</button><button class="btn link" data-act="updPage">Nouveautés</button></div>`;
   return `<h2>Mises à jour</h2>
     <div class="field"><h3>Version installée</h3><div style="font-size:20px;font-weight:600;color:var(--header)">Lanppart Vocal ${esc(version)}</div></div>
-    ${upd ? `<div class="field upd-card"><h3>Nouvelle version : ${esc(upd.version)}</h3>
-      ${upd.notes ? `<div class="upd-notes">${esc(upd.notes.replace(/\*\*|__|`/g, "").replace(/^#+\s*/gm, ""))}</div>` : ""}
-      <div style="display:flex;gap:8px;margin-top:12px">
-        <button class="btn green" data-act="updInstall" ${busy ? "disabled" : ""}>${upd.hasInstaller ? `Installer (${upd.sizeMb} Mo)` : "Télécharger sur GitHub"}</button>
-        <button class="btn link" data-act="updPage">Voir sur GitHub</button></div></div>` : ""}
+    ${card ? `<div class="field upd-card">${card}</div>` : ""}
     <div class="field"><button class="btn grey" data-act="updCheck" ${busy ? "disabled" : ""}>Rechercher une mise à jour</button>
       <div class="note ${err ? "warn" : ""}" id="updStatus">${esc(updStatusText())}</div></div>
     <div class="hr"></div>
-    <div class="switch-row"><div class="txt"><div class="ttl">Vérifier au démarrage</div>
-      <div class="note">Une seule requête vers GitHub au lancement pour voir s'il existe une nouvelle version. Sans internet (normal en LAN), rien ne se passe et le vocal n'est pas touché. Rien n'est installé sans ton accord.</div></div>
+    <div class="switch-row"><div class="txt"><div class="ttl">Mises à jour automatiques</div>
+      <div class="note">Comme Discord : au lancement, une nouvelle version est téléchargée et installée toute seule, puis l'appli redémarre. Pendant que l'appli tourne, elle vérifie toutes les 30 min et télécharge en arrière-plan à débit limité ; l'installation se fait au lancement suivant, jamais en pleine partie. Sans internet (normal en LAN), rien ne se passe.</div></div>
       <button class="switch ${S.checkUpdates ? "on" : ""}" data-sw="checkUpdates"></button></div>`;
 }
 
 function renderUpdateBar() {
-  const bar = $("#updateBar");
-  const st = updState && updState.status;
-  const working = st === "downloading" || st === "installing";
-  if (!upd || (updDismissed && !working)) { bar.classList.add("hidden"); return; }
-  bar.classList.remove("hidden");
-  if (working) { bar.innerHTML = `<span class="txt">${esc(updStatusText())}</span>`; return; }
-  bar.innerHTML = `<span class="txt">Lanppart Vocal <b>${esc(upd.version)}</b> est disponible.</span>
-    <button class="ubtn" data-act="updInstall">${upd.hasInstaller ? "Installer" : "Télécharger"}</button>
-    <button class="ubtn ghost" data-act="updPage">Nouveautés</button>
-    <button class="ux" data-act="updDismiss" title="Plus tard">${I.close}</button>`;
+  // Plus de bandeau : les mises à jour s'installent toutes seules (Paramètres > Mises à jour).
+  $("#updateBar").classList.add("hidden");
 }
 
 function onUpdate(m) {
-  if (m.status === "available") {
-    const isNew = !upd || upd.version !== m.version;
+  if (["downloading", "ready", "next"].includes(m.status)) {
     upd = m;
-    if (isNew) updDismissed = false;
     if (updState && ["checking", "none", "error"].includes(updState.status)) updState = null;
   } else updState = m;
-  if (m.status === "failed") toast(m.message, true);
   renderUpdateBar();
   if (settingsOpen && settingsTab === "updates") renderSettings();
 }
@@ -495,7 +496,8 @@ function tabLatency() {
   const presetOn = (p) => Object.entries(p.v).every(([k, v]) => S[k] === v);
   return `<h2>Latence et réseau</h2>
     <h3>Profil</h3>
-    <div class="presets">${Object.entries(PRESETS).map(([k, p]) => `<div class="preset ${presetOn(p) ? "on" : ""}" data-preset="${k}"><div class="t">${p.label}<em>${p.target}</em></div><div class="d">${p.desc}</div></div>`).join("")}</div>
+    ${presetCards((k, p) => presetOn(p), "data-preset")}
+    ${presetOn(PRESETS.compet) ? "" : `<div class="note warn">Les admins de la LAN conseillent le profil <b>Compétitif</b> : meilleur équilibre latence / confort, le son du jeu reste actif.</div>`}
     <div class="note">Cibles indicatives, bouche → oreille, en LAN filaire, hors latence propre du casque.</div>
     <div class="hr"></div>
     <h3>Budget de latence (estimation en direct)</h3>
@@ -689,8 +691,9 @@ function renderWizard() {
       <div class="note" style="margin:0">Tu t'entends dans le casque à travers toute la chaîne.</div></div>`;
   } else {
     body = `<h2>Profil de latence</h2>
-      <div class="presets">${Object.entries(PRESETS).map(([k, p]) => `<div class="preset ${wz.preset === k ? "on" : ""}" data-wz-preset="${k}"><div class="t">${p.label}<em>${p.target}</em></div><div class="d">${p.desc}</div></div>`).join("")}</div>
-      <div class="note"><b>Compétitif</b> est recommandé en LAN filaire : le son du jeu reste actif. Prends <b>Wi-Fi</b> si ton PC n'est pas branché en câble.</div>`;
+      <p class="wz-lead">Les admins de la LAN conseillent <b>Compétitif</b> : c'est le réglage prévu pour la LAN. Ne change que si tu sais pourquoi.</p>
+      ${presetCards((k) => wz.preset === k, "data-wz-preset")}
+      <div class="note">Prends <b>Wi-Fi</b> seulement si ton PC n'est pas branché en câble.</div>`;
   }
   const back = wz.step > 1 ? `<button class="btn link" id="wzBack">Retour</button>` : "";
   const next = wz.step < 4 ? `<button class="btn" id="wzNext" ${wz.step === 2 && !wz.team ? "disabled" : ""}>Suivant</button>` : `<button class="btn green" id="wzDone">C'est parti</button>`;
@@ -886,10 +889,12 @@ document.addEventListener("click", (e) => {
       openDialog({ title: "Vider le cache des salons textuels", text: "Efface de <b>ce PC</b> tous les messages et images des salons textuels. Les autres PC gardent les leurs, mais ces anciens messages ne reviendront plus ici.", ok: "Vider le cache", okClass: "red", onOk: () => send({ cmd: "clearChat" }) });
       break;
     case "testJoin": send({ cmd: "testNotify", kind: "join" }); break;
-    case "testText": send({ cmd: "testNotify", kind: "text" }); break;
+    case "testText": send({ cmd: "testNotify", kind: "message" }); break;
+    case "testLeave": send({ cmd: "testNotify", kind: "leave" }); break;
+    case "testAdmin": send({ cmd: "testNotify", kind: "admin" }); break;
     case "closeLightbox": closeDialog(); break;
     case "closeDialog": closeDialog(); break;
-    case "updInstall": send({ cmd: "installUpdate" }); break;
+    case "restartNow": send({ cmd: "restartNow" }); break;
     case "updPage": send({ cmd: "openUpdatePage" }); break;
     case "updCheck": send({ cmd: "checkUpdate" }); break;
     case "updDismiss": updDismissed = true; renderUpdateBar(); break;
@@ -925,6 +930,7 @@ if (host) {
         S = m.settings; devices = m.devices; chats = m.chats || {};
         version = m.version || "";
         teams = m.teams || [];
+        if (m.updatedFrom) setTimeout(() => toast(`Lanppart Vocal mis à jour : ${m.updatedFrom} → ${version}`), 600);
         lastKey = "";
         onState(m.state);
         if (m.state.audio.error) toast(m.state.audio.error, true);

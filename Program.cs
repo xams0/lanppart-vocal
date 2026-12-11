@@ -8,6 +8,9 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        // Étape finale d'une mise à jour (lancée depuis le dossier d'attente) : rien d'autre ne démarre.
+        if (args.Length >= 4 && args[0] == "--apply-update") return Updater.RunApplier(args);
+
         string profile = "default";
         for (int i = 0; i < args.Length - 1; i++)
             if (args[i] == "--profile") profile = args[i + 1];
@@ -16,9 +19,17 @@ internal static class Program
 
         ApplicationConfiguration.Initialize();
         var settings = AppSettings.Load(profile);
-        using var engine = new VoiceEngine(settings);
-        engine.Start();
-        Application.Run(new MainForm(engine, profile));
+        // Mise à jour automatique au lancement (avant d'ouvrir le micro), sans rien demander.
+        if ((profile == "default" || args.Contains("--allow-update")) && settings.CheckUpdates && !args.Contains("--no-update") && StartupUpdate.Run(args)) return 0;
+        if (profile == "default") Updater.Cleanup();
+
+        using (var engine = new VoiceEngine(settings))
+        {
+            engine.Start();
+            Application.Run(new MainForm(engine, profile));
+        }
+        // « Redémarrer maintenant » : la nouvelle instance applique la version téléchargée.
+        if (MainForm.RestartRequested) Updater.Restart(args);
         return 0;
     }
 

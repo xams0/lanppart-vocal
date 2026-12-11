@@ -4,12 +4,12 @@ Vocal LAN ultra basse latence pour les événements Lanppart 3, façon Discord, 
 
 - **Pair-à-pair** : découverte automatique par broadcast UDP (port 47800), voix envoyée directement de PC à PC.
 - **Latence** : PCM16 brut ou Opus 2,5 ms, WASAPI exclusif, jitter buffer adaptatif. Profils Ultra (< 10 ms), Compétitif, Qualité (réduction de bruit RNNoise) et Wi-Fi.
-- **Équipes** : Rouge, Vert, Bleu, Jaune, Blanc, Noir, Rose, chacune avec son salon vocal et son salon textuel.
+- **Équipes** : Rouge, Vert, Bleu, Jaune, Blanc, Noir, Rose et Admins (arc-en-ciel, salon vocal caché des autres équipes), chacune avec son salon vocal et son salon textuel.
 - **Salons vocaux** : créer, renommer, supprimer, réserver à son équipe, glisser-déposer des joueurs. Synchronisés entre tous les PC sans serveur.
 - **Salons textuels** : texte et images, historique enregistré sur chaque PC et resynchronisé entre PC.
-- **Notifications** : bulle sans vol de focus et sons mélangés dans le flux audio, désactivables.
+- **Notifications** : bulle sans vol de focus et sons (arrivée, départ, message, message d'un Admin) mélangés dans le flux audio, désactivables.
 - **Interface** : façon Discord, push-to-talk global, volume et mute par personne, ping et stats réseau.
-- Aucune mise à jour automatique, aucune connexion à internet.
+- Le vocal ne passe jamais par internet ; seules les mises à jour interrogent GitHub.
 
 ## Utilisation
 
@@ -22,9 +22,15 @@ Tous les PC doivent être sur le même sous-réseau. Détails dans [distrib/LISE
 
 ## Mises à jour
 
-Au démarrage, l'appli interroge la dernière release de ce dépôt (une seule requête, silencieuse sans internet). Si une version plus récente existe, un bandeau propose de l'installer : l'installateur est téléchargé, vérifié (SHA-256), lancé en mode silencieux, puis l'appli redémarre. Désactivable dans Paramètres > Mises à jour.
+Automatiques, comme sur Discord (désactivables dans Paramètres > Mises à jour) :
 
-Pour publier une version : augmenter `<Version>` dans `LanppartVocal.csproj`, lancer `build.ps1`, puis créer une release GitHub avec le tag `vX.Y.Z` et y joindre les deux fichiers de `dist\`. Le nom de l'installateur doit contenir `Setup` et finir par `.exe`.
+- **Au lancement** : l'appli interroge la dernière release de ce dépôt (2,5 s max, silencieux sans internet). Si une version plus récente existe, le zip portable est téléchargé, vérifié (SHA-256), décompressé dans `%LOCALAPPDATA%\LanppartVocal\update\`, puis la nouvelle version se copie dans le dossier de l'appli et la relance.
+- **Pendant l'utilisation** : vérification toutes les 30 min, téléchargement en arrière-plan limité à ~4 Mbit/s, installation au lancement suivant (jamais en pleine partie).
+- L'installateur donne aux utilisateurs le droit de modifier le dossier de l'appli, pour que la mise à jour se fasse sans demande administrateur. Une installation sans ce droit se met à jour en lançant l'installateur en mode très silencieux.
+
+Pour publier une version : augmenter `<Version>` dans `LanppartVocal.csproj`, lancer `build.ps1`, puis créer une release GitHub avec le tag `vX.Y.Z` et y joindre les deux fichiers de `dist\`. Le nom de l'installateur doit contenir `Setup` et finir par `.exe`, celui du zip finir par `-portable.zip`.
+
+Sons d'interface : les MP3 de `SoundDesign\` sont convertis une fois pour toutes en PCM 16 bits mono 48 kHz (`Assets\sounds\*.pcm`, volumes égalisés) et intégrés à l'exe.
 
 ## Compiler
 

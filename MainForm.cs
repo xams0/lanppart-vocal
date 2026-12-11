@@ -19,7 +19,11 @@ public sealed class MainForm : Form
     private const string ImgHost = "img.lanppart.local";
     private readonly Notifier _notifier = new();
     private string? _uiTextView; // salon textuel affiché dans l'interface (null = vue vocale)
+    public static bool RestartRequested;
     private UpdateInfo? _update;
+    private string? _stagedVersion;
+    private readonly System.Windows.Forms.Timer _updateTimer = new() { Interval = 30 * 60 * 1000 };
+    private const long BackgroundBytesPerSecond = 512 * 1024; // ~4 Mbit/s : ne fait pas laguer les parties
     private bool _updateBusy, _autoChecked;
     private static readonly JsonSerializerOptions JsonOpts = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
@@ -33,6 +37,8 @@ public sealed class MainForm : Form
         Width = 1280; Height = 780;
         MinimumSize = new Size(960, 540);
         StartPosition = FormStartPosition.CenterScreen;
+        // --minimized : démarre réduite sans prendre le focus (lancement avec Windows, tests).
+        if (_startMinimized) WindowState = FormWindowState.Minimized;
         BackColor = Color.FromArgb(0x1e, 0x1f, 0x22);
         try { Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!); } catch { }
         Controls.Add(_web);
@@ -40,11 +46,16 @@ public sealed class MainForm : Form
         _engine.ChatReceived += m => { if (IsHandleCreated) BeginInvoke(() => { Post(new { type = "chat", message = m }); OnIncomingChat(m.Ch, new List<ChatMessage> { m }); }); };
         _engine.ChatSynced += (ch, list) => { if (IsHandleCreated) BeginInvoke(() => { Post(new { type = "chatBatch", ch, messages = list }); OnIncomingChat(ch, list); }); };
         _engine.ImageReady += name => { if (IsHandleCreated) BeginInvoke(() => Post(new { type = "image", name })); };
+        _engine.PeerLeftMyChannel += _ => _engine.PlayCue("leave");
         _engine.PeerJoinedMyChannel += (who, color, ch) => { if (IsHandleCreated) BeginInvoke(() => OnPeerJoined(who, color, ch)); };
         _engine.Moved += (who, ch) => { if (IsHandleCreated) BeginInvoke(() => Post(new { type = "toast", message = $"{who} t'a déplacé dans {ch}" })); };
         Load += async (_, _) => await InitWebAsync();
+        _updateTimer.Tick += (_, _) => { if (_engine.Settings.CheckUpdates) _ = BackgroundUpdateAsync(false); };
         FormClosing += (_, _) => _stateTimer.Stop();
     }
+
+    private static readonly bool _startMinimized = Environment.GetCommandLineArgs().Contains("--minimized");
+    protected override bool ShowWithoutActivation => _startMinimized;
 
     protected override void OnHandleCreated(EventArgs e)
     {
@@ -123,6 +134,7 @@ public sealed class MainForm : Form
             chats = _engine.ChatHistories(),
             state = _engine.Snapshot(),
             version = Updater.CurrentText,
+            updatedFrom = Environment.GetCommandLineArgs().FirstOrDefault(a => a.StartsWith("--updated-from="))?.Split('=')[1],
             teams = Teams.All.Select(t => new { id = t.Id, name = t.Name, color = t.Color }),
             openSettings = Environment.GetCommandLineArgs().FirstOrDefault(a => a.StartsWith("--ui-settings="))?.Split('=')[1]
         });
@@ -142,11 +154,18 @@ public sealed class MainForm : Form
                     _ready = true;
                     SendInit();
                     _stateTimer.Start();
-                    if (_update != null) PostUpdate();
-                    if (!_autoChecked && _engine.Settings.CheckUpdates) { _autoChecked = true; _ = CheckUpdateAsync(false); }
+                    if (!_autoChecked)
+                    {
+                        _autoChecked = true;
+                        _stagedVersion = Updater.FindStaged()?.Version;
+                        _updateTimer.Start();
+                        // Première vérification 2 min après le lancement (l'audio et le réseau d'abord).
+                        _ = Task.Delay(TimeSpan.FromMinutes(2)).ContinueWith(_ => BeginInvoke(() => { if (_engine.Settings.CheckUpdates) _ = BackgroundUpdateAsync(false); }));
+                    }
+                    PostUpdateState();
                     break;
-                case "checkUpdate": _ = CheckUpdateAsync(true); break;
-                case "installUpdate": _ = InstallUpdateAsync(); break;
+                case "checkUpdate": _ = BackgroundUpdateAsync(true); break;
+                case "restartNow": RestartRequested = true; Close(); break;
                 case "openUpdatePage": Updater.OpenPage(_update?.PageUrl ?? Updater.ReleasesUrl); break;
                 case "join": Report(_engine.Join(r.GetProperty("channel").GetString())); break;
                 case "leave": _engine.Join(null); break;
@@ -176,9 +195,15 @@ public sealed class MainForm : Form
                     break;
                 case "testNotify":
                 {
-                    bool join = r.GetProperty("kind").GetString() == "join";
-                    _engine.PlayCue(join ? "join" : "text");
-                    _notifier.Show(join ? "Alex" : "Alex", join ? "a rejoint Général (exemple)" : "#général : Exemple de message", "#3b82f6");
+                    // Le test joue le son même si les sons sont coupés dans les paramètres (sauf sourdine).
+                    string kind = r.GetProperty("kind").GetString() ?? "message";
+                    bool sounds = _engine.Settings.NotifySounds;
+                    _engine.Settings.NotifySounds = true;
+                    _engine.PlayCue(kind);
+                    _engine.Settings.NotifySounds = sounds;
+                    if (kind == "join") _notifier.Show("Alex", "a rejoint Général (exemple)", "#3b82f6");
+                    else if (kind == "message") _notifier.Show("Alex", "#général : Exemple de message", "#3b82f6");
+                    else if (kind == "admin") _notifier.Show("Max", "#général : Message d'un Admin (exemple)", Teams.RainbowColor);
                     break;
                 }
                 case "peerVolume": _engine.SetPeerVolume(r.GetProperty("id").GetUInt32(), (float)r.GetProperty("value").GetDouble()); break;
@@ -254,15 +279,22 @@ public sealed class MainForm : Form
         if (_engine.Settings.NotifyJoin && !AppActive) _notifier.Show(who, $"a rejoint {channel}", color);
     }
 
-    /// <summary>Son + bulle pour les messages des autres, seulement dans un salon où j'ai déjà écrit.</summary>
+    /// <summary>
+    /// Son + bulle pour les messages des autres, seulement dans un salon où j'ai déjà écrit.
+    /// Un message récent d'un Admin est toujours signalé, avec son propre son.
+    /// </summary>
     private void OnIncomingChat(string ch, List<ChatMessage> list)
     {
         uint me = _engine.Settings.UserId;
+        long recent = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - 120_000;
+        var admin = list.Where(m => m.From != me && m.Ts > recent && _engine.IsAdmin(m.From)).ToList();
         var others = list.Where(m => m.From != me).ToList();
-        if (others.Count == 0 || !_engine.Chat.HasSpoken(ch, me)) return;
+        bool spoken = _engine.Chat.HasSpoken(ch, me);
+        if (admin.Count == 0 && (others.Count == 0 || !spoken)) return;
+        if (admin.Count > 0 && !spoken) others = admin;
         bool active = AppActive;
         if (active && _uiTextView == ch) return; // déjà sous les yeux
-        _engine.PlayCue("text");
+        _engine.PlayCue(admin.Count > 0 ? "admin" : "message");
         if (!_engine.Settings.NotifyChat || active) return;
         var last = others[^1];
         if (others.Count == 1)
@@ -285,56 +317,46 @@ public sealed class MainForm : Form
     // ---------- Mises à jour ----------
     // Tout se passe sur le thread UI via await (pas de travail lourd) ; le moteur audio n'est jamais touché.
 
-    private void PostUpdate() => Post(new
+    private void PostUpdateState()
     {
-        type = "update", status = "available", version = _update!.Version, name = _update.Name, notes = _update.Notes,
-        hasInstaller = _update.InstallerUrl != null, sizeMb = Math.Round(_update.InstallerSize / 1048576.0, 1)
-    });
+        if (_stagedVersion != null) Post(new { type = "update", status = "ready", version = _stagedVersion, notes = _update?.Notes ?? "" });
+    }
 
-    private async Task CheckUpdateAsync(bool manual)
+    /// <summary>
+    /// Vérifie GitHub et, s'il y a une nouvelle version, la télécharge en arrière-plan (débit limité) puis la prépare :
+    /// elle sera installée au prochain lancement, sans rien demander. Manuel = depuis les paramètres, à pleine vitesse.
+    /// </summary>
+    private async Task BackgroundUpdateAsync(bool manual)
     {
         if (_updateBusy) return;
         _updateBusy = true;
         try
         {
-            if (!manual) await Task.Delay(4000); // laisse l'audio et l'interface démarrer d'abord
             if (manual) Post(new { type = "update", status = "checking" });
             _update = await Updater.CheckAsync();
-            if (_update != null) PostUpdate();
-            else if (manual) Post(new { type = "update", status = "none" });
+            if (_update == null)
+            {
+                if (manual) Post(new { type = "update", status = _stagedVersion != null ? "ready" : "none", version = _stagedVersion });
+                return;
+            }
+            if (_stagedVersion == _update.Version) { PostUpdateState(); return; }
+            if (Updater.IsDevBuild || _update.Zip == null || !Updater.InstallDirWritable())
+            {
+                // Ancienne installation : l'installateur sera lancé au prochain démarrage.
+                Post(new { type = "update", status = "next", version = _update.Version, notes = _update.Notes });
+                return;
+            }
+            var info = _update;
+            var progress = new Progress<int>(p => Post(new { type = "update", status = "downloading", version = info.Version, percent = p }));
+            var zip = await Updater.DownloadAsync(info.Zip!, progress, manual ? 0 : BackgroundBytesPerSecond);
+            await Task.Run(() => Updater.Stage(zip, info.Version));
+            _stagedVersion = info.Version;
+            PostUpdateState();
         }
         catch
         {
             // Hors ligne (normal en LAN) : silencieux sauf si l'utilisateur a demandé la vérification.
             if (manual) Post(new { type = "update", status = "error", message = "GitHub injoignable : pas d'accès à internet ?" });
-        }
-        finally { _updateBusy = false; }
-    }
-
-    private async Task InstallUpdateAsync()
-    {
-        if (_updateBusy || _update == null) return;
-        if (_update.InstallerUrl == null) { Updater.OpenPage(_update.PageUrl); return; }
-        _updateBusy = true;
-        try
-        {
-            var progress = new Progress<int>(pct => Post(new { type = "update", status = "downloading", percent = pct }));
-            var file = await Updater.DownloadAsync(_update, progress);
-            Post(new { type = "update", status = "installing" });
-            if (!Updater.RunInstaller(file))
-            {
-                Post(new { type = "update", status = "failed", message = "Installation annulée (droits administrateur refusés)." });
-                PostUpdate();
-                return;
-            }
-            // L'installateur remplace l'exe puis relance l'appli : on libère le micro et les fichiers.
-            await Task.Delay(500);
-            Close();
-        }
-        catch (Exception ex)
-        {
-            Post(new { type = "update", status = "failed", message = "Mise à jour impossible : " + ex.Message });
-            PostUpdate();
         }
         finally { _updateBusy = false; }
     }
@@ -348,7 +370,7 @@ public sealed class MainForm : Form
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { _stateTimer.Dispose(); _web.Dispose(); }
+        if (disposing) { _stateTimer.Dispose(); _updateTimer.Dispose(); _web.Dispose(); }
         base.Dispose(disposing);
     }
 }
