@@ -1,0 +1,604 @@
+"use strict";
+/* Lanppart Vocal — interface. Toute la logique audio/réseau est côté C# ;
+   ici on affiche l'état reçu ~15 fois par seconde et on envoie des commandes. */
+
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const host = window.chrome && window.chrome.webview;
+const send = (o) => host && host.postMessage(JSON.stringify(o));
+
+let S = null;          // réglages
+let ST = null;         // état moteur
+let devices = { inputs: [], outputs: [] };
+let chat = [];
+let view = { type: "text", ch: "général" };
+let settingsOpen = false, settingsTab = "voice";
+let recKey = false;
+let lastKey = "";
+
+/* ---------------- Icônes ---------------- */
+const I = {
+  hash: '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M10.99 3.16A1 1 0 1 0 9 2.84L8.15 8H4a1 1 0 0 0 0 2h3.82l-.67 4H3a1 1 0 1 0 0 2h3.82l-.8 4.84a1 1 0 0 0 1.97.32L8.85 16h4.97l-.8 4.84a1 1 0 0 0 1.97.32l.86-5.16H20a1 1 0 1 0 0-2h-3.82l.67-4H21a1 1 0 1 0 0-2h-3.82l.8-4.84a1 1 0 1 0-1.97-.32L15.15 8h-4.97l.8-4.84ZM14.15 14l.67-4H9.85l-.67 4h4.97Z"/></svg>',
+  speaker: '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M12 3a1 1 0 0 0-1-1h-.06a1 1 0 0 0-.74.32L5.92 7H3a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h2.92l4.28 4.68a1 1 0 0 0 .74.32H11a1 1 0 0 0 1-1V3ZM15.1 20.75c-.58.14-1.1-.33-1.1-.92v-.03c0-.5.37-.92.85-1.05a7 7 0 0 0 0-13.5A1.11 1.11 0 0 1 14 4.2v-.03c0-.6.52-1.06 1.1-.92a9 9 0 0 1 0 17.5Z"/><path d="M15.16 16.51c-.57.28-1.16-.2-1.16-.83v-.14c0-.43.28-.8.63-1.02a3 3 0 0 0 0-5.04c-.35-.23-.63-.6-.63-1.02v-.14c0-.63.59-1.1 1.16-.83a5 5 0 0 1 0 9.02Z"/></svg>',
+  mic: '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a4 4 0 0 0-4 4v4a4 4 0 0 0 8 0V6a4 4 0 0 0-4-4Z"/><path d="M6 10a1 1 0 0 0-2 0 8 8 0 0 0 7 7.94V21H8a1 1 0 1 0 0 2h8a1 1 0 1 0 0-2h-3v-3.06A8 8 0 0 0 20 10a1 1 0 1 0-2 0 6 6 0 0 1-12 0Z"/></svg>',
+  micOff: '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="m2.7 22.7 20-20a1 1 0 0 0-1.4-1.4l-20 20a1 1 0 1 0 1.4 1.4ZM10.8 17.32c-.21.21-.1.58.2.62V21H8a1 1 0 1 0 0 2h8a1 1 0 1 0 0-2h-3v-3.06A8 8 0 0 0 20 10a1 1 0 0 0-2 0c0 1.45-.52 2.79-1.38 3.83l-.02.02A5.99 5.99 0 0 1 12.32 16a.52.52 0 0 0-.34.15l-1.18 1.18ZM15.36 4.52c.15-.15.19-.38.08-.56A4 4 0 0 0 8 6v4c0 .3.03.6.1.88.04.16.24.2.35.09l6.91-6.45ZM5.06 13.98c.16.28.53.31.75.09l.75-.75c.16-.16.19-.4.08-.61A5.97 5.97 0 0 1 6 10a1 1 0 0 0-2 0c0 1.45.39 2.81 1.06 3.98Z"/></svg>',
+  head: '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M12 3a9 9 0 0 0-9 9v7c0 1.1.9 2 2 2h1a2 2 0 0 0 2-2v-4a2 2 0 0 0-2-2H5a7 7 0 0 1 14 0h-1a2 2 0 0 0-2 2v4c0 1.1.9 2 2 2h1a2 2 0 0 0 2-2v-7a9 9 0 0 0-9-9Z"/></svg>',
+  headOff: '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M22.7 2.7a1 1 0 0 0-1.4-1.4l-20 20a1 1 0 1 0 1.4 1.4l20-20Z"/><path d="M18.36 6.05c.2-.2.2-.53-.01-.72A9 9 0 0 0 3 12v7c0 1.1.9 2 2 2h1a2 2 0 0 0 2-2v-4a2 2 0 0 0-2-2H5a7 7 0 0 1 11.95-4.95c.19.2.52.2.71.01l.7-.71ZM19.52 9.24c.12-.12.33-.1.4.06.05.12.08.25.08.38V13h-1a2 2 0 0 0-2 2v4c0 1.1.9 2 2 2h1a2 2 0 0 0 2-2v-7c0-1.03-.17-2.02-.5-2.94a.5.5 0 0 0-.82-.18l-1.16 1.16-.01.02Z"/></svg>',
+  gear: '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path fill-rule="evenodd" d="M10.56 1.1c-.46.05-.7.53-.64.98.18 1.16-.19 2.2-.98 2.53-.8.33-1.79-.15-2.49-1.1-.27-.36-.78-.52-1.14-.24-.77.59-1.45 1.27-2.04 2.04-.28.36-.12.87.24 1.14.96.7 1.43 1.7 1.1 2.49-.33.8-1.37 1.16-2.53.98-.45-.07-.93.18-.99.64a11.1 11.1 0 0 0 0 2.88c.06.46.54.7.99.64 1.16-.18 2.2.19 2.53.98.33.8-.14 1.79-1.1 2.49-.36.27-.52.78-.24 1.14.59.77 1.27 1.45 2.04 2.04.36.28.87.12 1.14-.24.7-.95 1.7-1.43 2.49-1.1.8.33 1.16 1.37.98 2.53-.07.45.18.93.64.99a11.1 11.1 0 0 0 2.88 0c.46-.06.7-.54.64-.99-.18-1.16.19-2.2.98-2.53.8-.33 1.79.14 2.49 1.1.27.36.78.52 1.14.24.77-.59 1.45-1.27 2.04-2.04.28-.36.12-.87-.24-1.14-.96-.7-1.43-1.7-1.1-2.49.33-.8 1.37-1.16 2.53-.98.45.07.93-.18.99-.64a11.1 11.1 0 0 0 0-2.88c-.06-.46-.54-.7-.99-.64-1.16.18-2.2-.19-2.53-.98-.33-.8.14-1.79 1.1-2.49.36-.27.52-.78.24-1.14a11.07 11.07 0 0 0-2.04-2.04c-.36-.28-.87-.12-1.14.24-.7.96-1.7 1.43-2.49 1.1-.8-.33-1.16-1.37-.98-2.53.07-.45-.18-.93-.64-.99a11.1 11.1 0 0 0-2.88 0ZM16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z" clip-rule="evenodd"/></svg>',
+  hang: '<svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M21.1 13.9c.6.6.6 1.5 0 2.1l-1.4 1.4c-.6.6-1.5.6-2.1 0l-2.1-2.1c-.4-.4-.5-1-.3-1.5l.5-1.3a12 12 0 0 0-7.4 0l.5 1.3c.2.5.1 1.1-.3 1.5l-2.1 2.1c-.6.6-1.5.6-2.1 0L2.9 16c-.6-.6-.6-1.5 0-2.1a12.9 12.9 0 0 1 18.2 0Z"/></svg>',
+  hangSm: '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M21.1 13.9c.6.6.6 1.5 0 2.1l-1.4 1.4c-.6.6-1.5.6-2.1 0l-2.1-2.1c-.4-.4-.5-1-.3-1.5l.5-1.3a12 12 0 0 0-7.4 0l.5 1.3c.2.5.1 1.1-.3 1.5l-2.1 2.1c-.6.6-1.5.6-2.1 0L2.9 16c-.6-.6-.6-1.5 0-2.1a12.9 12.9 0 0 1 18.2 0Z"/></svg>',
+  plus: '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M13 5a1 1 0 1 0-2 0v6H5a1 1 0 1 0 0 2h6v6a1 1 0 1 0 2 0v-6h6a1 1 0 1 0 0-2h-6V5Z"/></svg>',
+  signal: '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><rect x="3" y="15" width="4" height="6" rx="1"/><rect x="10" y="9" width="4" height="12" rx="1"/><rect x="17" y="3" width="4" height="18" rx="1"/></svg>',
+  close: '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M17.3 18.7a1 1 0 0 0 1.4-1.4L13.42 12l5.3-5.3a1 1 0 0 0-1.42-1.4L12 10.58l-5.3-5.3a1 1 0 0 0-1.4 1.42L10.58 12l-5.3 5.3a1 1 0 1 0 1.42 1.4L12 13.42l5.3 5.3Z"/></svg>',
+  micSm: '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="m2.7 22.7 20-20a1 1 0 0 0-1.4-1.4l-20 20a1 1 0 1 0 1.4 1.4ZM10.8 17.32c-.21.21-.1.58.2.62V21H8a1 1 0 1 0 0 2h8a1 1 0 1 0 0-2h-3v-3.06A8 8 0 0 0 20 10a1 1 0 0 0-2 0c0 1.45-.52 2.79-1.38 3.83A5.99 5.99 0 0 1 12.32 16a.52.52 0 0 0-.34.15l-1.18 1.18ZM15.36 4.52c.15-.15.19-.38.08-.56A4 4 0 0 0 8 6v4c0 .3.03.6.1.88.04.16.24.2.35.09l6.91-6.45Z"/></svg>',
+  headSm: '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M22.7 2.7a1 1 0 0 0-1.4-1.4l-20 20a1 1 0 1 0 1.4 1.4l20-20Z"/><path d="M18.36 6.05c.2-.2.2-.53-.01-.72A9 9 0 0 0 3 12v7c0 1.1.9 2 2 2h1a2 2 0 0 0 2-2v-4a2 2 0 0 0-2-2H5a7 7 0 0 1 11.95-4.95c.19.2.52.2.71.01l.7-.71Z"/></svg>',
+};
+
+/* ---------------- Utilitaires ---------------- */
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const initial = (n) => esc((n || "?").trim().charAt(0).toUpperCase() || "?");
+const av = (p, size, extra = "") =>
+  `<div class="av s${size} ${extra}" style="background:${esc(p.color)}" data-sp="${p.id}">${initial(p.name)}${extra.includes("dot") ? '<span class="status-dot"></span>' : ""}</div>`;
+const fmtMs = (v) => (v < 0 || v == null ? "—" : v < 10 ? v.toFixed(1) + " ms" : Math.round(v) + " ms");
+const latClass = (v) => (v < 0 ? "" : v <= 12 ? "" : v <= 30 ? "mid" : "high");
+
+function toast(msg, err) {
+  const t = $("#toast");
+  t.textContent = msg;
+  t.className = "toast" + (err ? " err" : "");
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => t.classList.add("hidden"), 3500);
+}
+
+function me() { return ST ? ST.self : null; }
+function peersIn(ch) { return ST ? ST.peers.filter((p) => p.channel === ch) : []; }
+function allIn(ch) {
+  const list = peersIn(ch);
+  const s = me();
+  if (s && s.channel === ch) list.unshift({ ...s, isMe: true });
+  return list;
+}
+function avgLatency() {
+  const s = me();
+  if (!s || !s.channel) return -1;
+  const l = peersIn(s.channel).map((p) => p.latencyMs).filter((v) => v >= 0);
+  return l.length ? l.reduce((a, b) => a + b, 0) / l.length : -1;
+}
+
+/* ---------------- Rendu structurel ---------------- */
+function structKey() {
+  const s = me();
+  return JSON.stringify([
+    view, ST.channels, s.name, s.color, s.channel, s.muted, s.deafened,
+    ST.peers.map((p) => [p.id, p.name, p.color, p.channel, p.muted, p.deafened, p.localMute]),
+  ]);
+}
+
+function renderAll() {
+  if (!ST || !S) return;
+  const comp = $("#composer");
+  const draft = comp ? comp.value : null, hadFocus = comp && document.activeElement === comp;
+  renderChannels();
+  renderUserPanel();
+  renderVoicePanel();
+  renderMain();
+  const comp2 = $("#composer");
+  if (comp2 && draft != null) { comp2.value = draft; if (hadFocus) comp2.focus(); }
+  renderMembers();
+  updateDynamic();
+}
+
+function renderChannels() {
+  const s = me();
+  let h = `<div class="cat"><span>Salons textuels</span></div>
+    <div class="ch ${view.type === "text" ? "selected" : ""}" data-text="général">${I.hash}<span class="name">général</span></div>
+    <div class="cat"><span>Salons vocaux</span><button title="Créer un salon" data-act="newch">${I.plus}</button></div>`;
+  for (const ch of ST.channels) {
+    const members = allIn(ch);
+    const sel = view.type === "voice" && view.ch === ch;
+    h += `<div class="ch ${sel ? "selected" : ""}" data-voice="${esc(ch)}">${I.speaker}<span class="name">${esc(ch)}</span>${members.length ? `<span class="count">${members.length}</span>` : ""}</div>`;
+    if (members.length) {
+      h += `<div class="vmembers">`;
+      for (const m of members) {
+        h += `<div class="vm ${m.isMe ? "me" : ""}" data-user="${m.id}" data-spw="${m.id}">${av(m, 20)}<span class="name">${esc(m.name)}</span><span class="icons">${m.muted ? I.micSm : ""}${m.deafened ? I.headSm : ""}</span></div>`;
+      }
+      h += `</div>`;
+    }
+  }
+  $("#channels").innerHTML = h;
+}
+
+function renderUserPanel() {
+  const s = me();
+  $("#userPanel").innerHTML = `
+    <div class="who" data-act="settings" data-tab="profile">${av(s, 32, "dot")}<div style="min-width:0"><div class="nm">${esc(s.name)}</div><div class="st" id="selfStatus">En ligne</div></div></div>
+    <button class="ibtn ${s.muted ? "off" : ""}" data-act="mute" title="${s.muted ? "Réactiver le micro" : "Couper le micro"}">${s.muted ? I.micOff : I.mic}</button>
+    <button class="ibtn ${s.deafened ? "off" : ""}" data-act="deafen" title="${s.deafened ? "Réactiver le son" : "Mode sourdine"}">${s.deafened ? I.headOff : I.head}</button>
+    <button class="ibtn" data-act="settings" title="Paramètres">${I.gear}</button>`;
+}
+
+function renderVoicePanel() {
+  const s = me();
+  const vp = $("#voicePanel");
+  if (!s.channel) { vp.classList.add("hidden"); return; }
+  vp.classList.remove("hidden");
+  vp.innerHTML = `
+    <div class="info" data-act="settings" data-tab="latency" title="Détails de latence">
+      <div class="state">${I.signal}<span>Voix connectée</span></div>
+      <div class="sub"><b>${esc(s.channel)}</b> / Lanppart · <span id="vpLat">—</span></div>
+    </div>
+    <button class="ibtn danger" data-act="leave" title="Se déconnecter">${I.hangSm}</button>`;
+}
+
+function renderMain() {
+  const header = $("#mainHeader");
+  const body = $("#mainBody");
+  if (view.type === "text") {
+    header.innerHTML = `<span class="muted">${I.hash}</span><span>général</span><span class="topic">Discussion du réseau local — les messages ne quittent jamais le LAN</span>`;
+    body.innerHTML = `<div class="messages" id="messages"></div>
+      <div class="composer"><input id="composer" maxlength="2000" placeholder="Envoyer un message dans #général" autocomplete="off"></div>`;
+    renderMessages();
+    $("#composer").addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) {
+        const v = e.target.value.trim();
+        if (v) send({ cmd: "chat", text: v });
+        e.target.value = "";
+        e.preventDefault();
+      }
+    });
+    return;
+  }
+
+  const s = me();
+  const ch = view.ch;
+  header.innerHTML = `<span class="muted">${I.speaker}</span><span>${esc(ch)}</span><span class="topic" id="hdrLat"></span>`;
+  if (s.channel !== ch) {
+    const n = allIn(ch).length;
+    body.innerHTML = `<div class="join-card"><div class="inner">
+      <div class="av s80" style="background:var(--bg-input);margin:0 auto">${I.speaker}</div>
+      <h2>${esc(ch)}</h2><p>${n ? n + " personne" + (n > 1 ? "s" : "") + " dans le salon" : "Personne n'est dans le salon pour l'instant."}</p>
+      <button class="btn green" data-voice-join="${esc(ch)}">Rejoindre le vocal</button></div></div>`;
+    return;
+  }
+  const members = allIn(ch);
+  let tiles = "";
+  for (const m of members) {
+    tiles += `<div class="tile" data-user="${m.id}" data-spt="${m.id}">
+      ${av(m, 80)}
+      ${m.isMe ? "" : `<span class="lat" data-lat="${m.id}">—</span>`}
+      <div class="label">${m.muted ? I.micSm : ""}${m.deafened ? I.headSm : ""}<span>${esc(m.name)}${m.isMe ? " (toi)" : ""}</span></div></div>`;
+  }
+  body.innerHTML = `<div class="stage"><div class="tiles">${tiles}</div>
+    <div class="controls">
+      <button class="cbtn ${s.muted ? "off" : ""}" data-act="mute" title="Micro">${s.muted ? I.micOff : I.mic}</button>
+      <button class="cbtn ${s.deafened ? "off" : ""}" data-act="deafen" title="Son">${s.deafened ? I.headOff : I.head}</button>
+      <button class="cbtn" data-act="settings" data-tab="voice" title="Paramètres voix">${I.gear}</button>
+      <button class="cbtn hang" data-act="leave" title="Se déconnecter">${I.hang}</button>
+    </div></div>`;
+}
+
+function renderMessages() {
+  const box = $("#messages");
+  if (!box) return;
+  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+  let h = `<div class="welcome"><div class="big">${I.hash}</div><h1>Bienvenue dans #général</h1><p>Salon textuel du réseau local. Aucun serveur, aucun internet : les messages vont directement de PC à PC.</p></div>`;
+  let prev = null;
+  for (const m of chat) {
+    const d = new Date(m.ts);
+    const time = d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+    const cont = prev && prev.from === m.from && m.ts - prev.ts < 5 * 60 * 1000;
+    if (cont) {
+      h += `<div class="msg cont"><div class="gut">${time}</div><div class="text">${esc(m.text)}</div></div>`;
+    } else {
+      h += `<div class="msg"><div class="gut">${av({ id: m.from, name: m.name, color: m.color }, 40)}</div><div><div class="head"><span class="author">${esc(m.name)}</span><span class="time">Aujourd'hui à ${time}</span></div><div class="text">${esc(m.text)}</div></div></div>`;
+    }
+    prev = m;
+  }
+  box.innerHTML = h;
+  if (atBottom || renderMessages._first !== false) box.scrollTop = box.scrollHeight;
+  renderMessages._first = false;
+}
+
+function renderMembers() {
+  const s = me();
+  const list = [{ ...s, isMe: true }, ...ST.peers];
+  let h = `<div class="cat"><span>En ligne sur le LAN — ${list.length}</span></div>`;
+  for (const p of list) {
+    const where = p.channel ? `🔊 ${esc(p.channel)}` : "Pas en vocal";
+    h += `<div class="mem" data-user="${p.id}">${av(p, 32, "dot")}<div class="col"><div class="nm">${esc(p.name)}${p.isMe ? " (toi)" : ""}</div><div class="sub">${where}</div></div></div>`;
+  }
+  if (!ST.peers.length) {
+    h += `<div class="empty-hint">Personne d'autre détecté pour l'instant. Lance Lanppart Vocal sur les autres PC du même réseau : ils apparaissent ici automatiquement.</div>`;
+  }
+  $("#members").innerHTML = h;
+}
+
+/* ---------------- Mises à jour rapides ---------------- */
+function updateDynamic() {
+  const s = me();
+  const speaking = new Set();
+  if (s.speaking) speaking.add(String(s.id));
+  for (const p of ST.peers) if (p.speaking) speaking.add(String(p.id));
+  $$("[data-sp]").forEach((el) => el.classList.toggle("speaking", speaking.has(el.dataset.sp)));
+  $$("[data-spt]").forEach((el) => el.classList.toggle("speaking", speaking.has(el.dataset.spt)));
+  $$(".tile [data-sp]").forEach((el) => el.classList.remove("speaking"));
+
+  for (const p of ST.peers) {
+    $$(`[data-lat="${p.id}"]`).forEach((el) => (el.textContent = fmtMs(p.latencyMs)));
+  }
+  const avg = avgLatency();
+  const vpLat = $("#vpLat");
+  if (vpLat) vpLat.textContent = avg >= 0 ? "≈ " + fmtMs(avg) : "seul dans le salon";
+  const hdr = $("#hdrLat");
+  if (hdr) hdr.textContent = avg >= 0 ? `Latence moyenne bouche → oreille ≈ ${fmtMs(avg)}` : "En attente d'autres participants";
+  const st = $("#selfStatus");
+  if (st) st.textContent = s.channel ? (s.transmitting ? "Parle…" : "En vocal") : "En ligne";
+
+  if (settingsOpen) updateSettingsDynamic();
+}
+
+/* ---------------- Paramètres ---------------- */
+const PRESETS = {
+  ultra: { label: "Ultra", target: "< 10 ms", desc: "Son brut + micro et sortie en exclusif. Le son des autres applis est coupé sur ce casque.", v: { codec: "pcm", noiseSuppression: false, exclusiveCapture: true, exclusiveRender: true, jitterBaseMs: 1 } },
+  compet: { label: "Compétitif", target: "~15 ms", desc: "Son brut, micro exclusif. Le son du jeu reste actif. Recommandé en LAN filaire.", v: { codec: "pcm", noiseSuppression: false, exclusiveCapture: true, exclusiveRender: false, jitterBaseMs: 1 } },
+  quality: { label: "Qualité", target: "~25 ms", desc: "Comme Compétitif + réduction de bruit IA (clavier, ventilos…).", v: { codec: "pcm", noiseSuppression: true, exclusiveCapture: true, exclusiveRender: false, jitterBaseMs: 1 } },
+  wifi: { label: "Wi-Fi", target: "~35 ms", desc: "Compressé (Opus) + réduction de bruit + marge anti-coupures.", v: { codec: "opus", noiseSuppression: true, exclusiveCapture: false, exclusiveRender: false, jitterBaseMs: 8 } },
+};
+
+function setS(values) {
+  Object.assign(S, values);
+  send({ cmd: "settings", values });
+}
+
+function openSettings(tab) {
+  settingsOpen = true;
+  if (tab) settingsTab = tab;
+  send({ cmd: "devices" });
+  renderSettings();
+  $("#settings").classList.remove("hidden");
+}
+function closeSettings() {
+  settingsOpen = false;
+  recKey = false;
+  if (me() && me().loopback) send({ cmd: "loopback", value: false });
+  $("#settings").classList.add("hidden");
+}
+
+function renderSettings() {
+  const tabs = [["profile", "Mon profil"], ["voice", "Voix et audio"], ["latency", "Latence et réseau"], ["stats", "Statistiques"]];
+  const nav = `<div class="nav"><div class="nav-inner">
+      <div class="cat">Paramètres utilisateur</div>
+      ${tabs.slice(0, 1).map(([k, l]) => `<div class="item ${settingsTab === k ? "sel" : ""}" data-tab-sel="${k}">${l}</div>`).join("")}
+      <div class="sep"></div><div class="cat">Paramètres de l'appli</div>
+      ${tabs.slice(1).map(([k, l]) => `<div class="item ${settingsTab === k ? "sel" : ""}" data-tab-sel="${k}">${l}</div>`).join("")}
+      <div class="sep"></div><div class="note" style="padding:0 10px;font-size:12px">Lanppart Vocal 1.0 · 100 % local<br>Aucune mise à jour, aucune télémétrie.</div>
+    </div></div>`;
+  let c = "";
+  if (settingsTab === "profile") c = tabProfile();
+  else if (settingsTab === "voice") c = tabVoice();
+  else if (settingsTab === "latency") c = tabLatency();
+  else c = tabStats();
+  $("#settings").innerHTML = `${nav}<div class="content"><div class="content-inner">${c}</div>
+    <div class="close"><button data-act="closeSettings" title="Fermer">${I.close}</button><small>ÉCHAP</small></div></div>`;
+  bindSettings();
+  updateSettingsDynamic();
+}
+
+function tabProfile() {
+  const colors = ["#6d5dfc", "#3b82f6", "#06b6d4", "#10b981", "#84cc16", "#eab308", "#f97316", "#ef4444", "#ec4899", "#a855f7", "#64748b", "#78716c"];
+  return `<h2>Mon profil</h2>
+    <div class="field"><h3>Pseudo</h3><input class="textin" id="sName" maxlength="32" value="${esc(S.name)}"><div class="note">Visible par tout le monde sur le réseau local.</div></div>
+    <div class="field"><h3>Couleur de l'avatar</h3><div class="swatches">${colors.map((c) => `<div class="sw ${S.color === c ? "on" : ""}" style="background:${c}" data-color="${c}"></div>`).join("")}</div></div>
+    <div class="field"><h3>Aperçu</h3><div style="display:flex;align-items:center;gap:12px">${av({ id: "pv", name: S.name, color: S.color }, 80)}<div style="font-size:20px;font-weight:600;color:var(--header)">${esc(S.name)}</div></div></div>`;
+}
+
+function deviceOptions(list, sel) {
+  const def = list.find((d) => d.isDefault);
+  let h = `<option value="">Par défaut${def ? " — " + esc(def.name) : ""}</option>`;
+  for (const d of list) h += `<option value="${esc(d.id)}" ${d.id === sel ? "selected" : ""}>${esc(d.name)}</option>`;
+  return h;
+}
+
+function tabVoice() {
+  const s = me();
+  const nsOk = ST.audio.noiseAvailable;
+  return `<h2>Voix et audio</h2>
+    <div class="row">
+      <div><h3>Périphérique d'entrée</h3><select class="select" id="sIn">${deviceOptions(devices.inputs, S.inputDeviceId)}</select></div>
+      <div><h3>Périphérique de sortie</h3><select class="select" id="sOut">${deviceOptions(devices.outputs, S.outputDeviceId)}</select></div>
+    </div>
+    <div class="row">
+      <div><h3>Volume d'entrée — <span id="lGain">${Math.round(S.inputGain * 100)} %</span></h3><input type="range" id="sGain" min="0" max="400" step="5" value="${Math.round(S.inputGain * 100)}"></div>
+      <div><h3>Volume de sortie — <span id="lVol">${Math.round(S.outputVolume * 100)} %</span></h3><input type="range" id="sVol" min="0" max="200" step="5" value="${Math.round(S.outputVolume * 100)}"></div>
+    </div>
+    <div class="field"><h3>Test du micro</h3>
+      <div style="display:flex;align-items:center;gap:12px"><button class="btn" id="sLoop">${s.loopback ? "Arrêter le test" : "Vérifions"}</button><div style="flex:1"><div class="meter"><div class="fill" id="mFill2"></div></div></div></div>
+      <div class="note" id="loopNote">Tu t'entends à travers toute la chaîne (capture → encodage → réseau → tampon → sortie), pour juger la latence réelle.</div>
+    </div>
+    <div class="hr"></div>
+    <div class="field"><h3>Mode d'entrée</h3>
+      <div class="radio ${S.inputMode === "vad" ? "on" : ""}" data-mode="vad"><span class="dot"></span>Détection de la voix</div>
+      <div class="radio ${S.inputMode === "ptt" ? "on" : ""}" data-mode="ptt"><span class="dot"></span>Appuyer pour parler (push-to-talk)</div>
+    </div>
+    ${S.inputMode === "vad"
+      ? `<div class="field"><h3>Sensibilité de l'entrée — <span id="lThr">${Math.round(S.vadThresholdDb)} dB</span></h3>
+          <div class="meter" id="vadMeter"><div class="fill" id="mFill"></div><div class="thr" id="mThr"></div></div>
+          <input type="range" id="sThr" min="-90" max="-10" step="1" value="${Math.round(S.vadThresholdDb)}">
+          <div class="note">La barre devient verte quand ta voix ouvre le micro. Monte le seuil si le clavier déclenche la transmission.</div></div>`
+      : `<div class="row"><div><h3>Raccourci</h3><button class="keycap ${recKey ? "rec" : ""}" id="sKey">${recKey ? "Appuie sur une touche…" : esc(S.pttKeyName)}</button><div class="note">Fonctionne même quand l'appli n'est pas au premier plan (en jeu). Touches de souris latérales acceptées.</div></div>
+          <div><h3>Délai de relâchement — <span id="lRel">${Math.round(S.pttReleaseMs)} ms</span></h3><input type="range" id="sRel" min="0" max="500" step="10" value="${Math.round(S.pttReleaseMs)}"></div></div>`}
+    <div class="hr"></div>
+    <div class="switch-row"><div class="txt"><div class="ttl">Réduction de bruit IA (RNNoise)</div>
+      <div class="note">Supprime clavier, souris, ventilateurs et bruits de fond grâce à un réseau de neurones local. Ajoute <b>10 ms</b> de latence.${nsOk ? "" : " <span class='warn'>Module indisponible.</span>"}</div></div>
+      <button class="switch ${S.noiseSuppression ? "on" : ""}" id="sNs" ${nsOk ? "" : "disabled"}></button></div>`;
+}
+
+function tabLatency() {
+  const presetOn = (p) => Object.entries(p.v).every(([k, v]) => S[k] === v);
+  return `<h2>Latence et réseau</h2>
+    <h3>Profil</h3>
+    <div class="presets">${Object.entries(PRESETS).map(([k, p]) => `<div class="preset ${presetOn(p) ? "on" : ""}" data-preset="${k}"><div class="t">${p.label}<em>${p.target}</em></div><div class="d">${p.desc}</div></div>`).join("")}</div>
+    <div class="note">Cibles indicatives, bouche → oreille, en LAN filaire, hors latence propre du casque.</div>
+    <div class="hr"></div>
+    <h3>Budget de latence (estimation en direct)</h3>
+    <div class="budget" id="budget"></div>
+    <div class="note" id="devNote"></div>
+    <div class="hr"></div>
+    <div class="switch-row"><div class="txt"><div class="ttl">Micro en mode exclusif</div><div class="note">Accès direct au pilote du micro : ~3 ms au lieu de 10 ms. Les autres applis ne peuvent plus utiliser ce micro pendant ce temps.</div></div><button class="switch ${S.exclusiveCapture ? "on" : ""}" data-sw="exclusiveCapture"></button></div>
+    <div class="switch-row"><div class="txt"><div class="ttl">Sortie en mode exclusif</div><div class="note warn">Gain de ~8 ms, mais le son du jeu et des autres applis ne passe plus par ce casque. À réserver à un casque dédié au vocal.</div></div><button class="switch ${S.exclusiveRender ? "on" : ""}" data-sw="exclusiveRender"></button></div>
+    <div class="switch-row"><div class="txt"><div class="ttl">Moteur basse latence de Windows</div><div class="note">Utilise les petites périodes du mixeur Windows (IAudioClient3) quand le pilote les accepte.</div></div><button class="switch ${S.lowLatencyEngine ? "on" : ""}" data-sw="lowLatencyEngine"></button></div>
+    <div class="row">
+      <div><h3>Codec</h3><select class="select" id="sCodec"><option value="pcm" ${S.codec === "pcm" ? "selected" : ""}>Son brut (PCM) — 0 ms, ~0,8 Mbit/s</option><option value="opus" ${S.codec === "opus" ? "selected" : ""}>Opus basse latence — +5 ms, pour le Wi-Fi</option></select></div>
+      <div><h3>Débit Opus</h3><select class="select" id="sBitrate" ${S.codec === "opus" ? "" : "disabled"}>${[48000, 64000, 96000, 128000].map((b) => `<option value="${b}" ${S.opusBitrate === b ? "selected" : ""}>${b / 1000} kbit/s</option>`).join("")}</select></div>
+    </div>
+    <div class="field"><h3>Marge du tampon de réception — <span id="lJit">${S.jitterBaseMs} ms</span></h3><input type="range" id="sJit" min="0" max="20" step="0.5" value="${S.jitterBaseMs}"><div class="note">Point de départ ; la marge s'agrandit toute seule si le réseau a des à-coups, puis redescend.</div></div>`;
+}
+
+function tabStats() {
+  return `<h2>Statistiques</h2><div id="statsBox"></div>`;
+}
+
+function budgetHtml() {
+  const a = ST.audio, s = me();
+  const cap = a.capture ? a.capture.periodMs : null;
+  const ns = S.noiseSuppression && a.noiseAvailable ? 10 : 0;
+  const codec = S.codec === "opus" ? 5 : 0;
+  const ch = s.channel ? peersIn(s.channel) : [];
+  const rtts = ch.map((p) => p.rtt).filter((v) => v >= 0);
+  const net = rtts.length ? rtts.reduce((x, y) => x + y, 0) / rtts.length / 2 : 0.2;
+  const bufs = ch.map((p) => p.bufferMs).filter((v) => v > 0);
+  const jit = bufs.length ? bufs.reduce((x, y) => x + y, 0) / bufs.length : S.jitterBaseMs + (cap || 10) / 2;
+  const out = s.rxMs;
+  const total = (cap || 0) + ns + codec + net + jit + out;
+  const line = (l, v, note = "") => `<div class="line"><span>${l}${note ? ` <span style="color:var(--faint)">· ${note}</span>` : ""}</span><b>${fmtMs(v)}</b></div>`;
+  return line("Capture micro", cap ?? -1, a.capture ? (a.capture.exclusive ? "exclusif" : a.capture.lowLatencyEngine ? "partagé basse latence" : "partagé") : "indisponible") +
+    line("Réduction de bruit", ns, ns ? "RNNoise" : "désactivée") +
+    line("Encodage", codec, S.codec === "opus" ? "Opus 2,5 ms" : "PCM brut") +
+    line("Réseau (aller)", net, rtts.length ? "ping mesuré / 2" : "estimation LAN filaire") +
+    line("Tampon de réception", jit, bufs.length ? "mesuré" : "estimation") +
+    line("Sortie casque", out, a.render ? (a.render.exclusive ? "exclusif" : "partagé") : "indisponible") +
+    `<div class="line total"><span>Total estimé</span><b class="${latClass(total)}">${fmtMs(total)}</b></div>`;
+}
+
+function updateSettingsDynamic() {
+  const s = me();
+  if (!s) return;
+  // Vu-mètres : -90 dB → 0 %, 0 dB → 100 %
+  const pct = (db) => Math.max(0, Math.min(100, ((db + 90) / 90) * 100));
+  const f = $("#mFill");
+  if (f) { f.style.width = pct(s.inputDb) + "%"; f.classList.toggle("open", s.transmitting || s.inputDb > S.vadThresholdDb); }
+  const t = $("#mThr");
+  if (t) t.style.left = pct(S.vadThresholdDb) + "%";
+  const f2 = $("#mFill2");
+  if (f2) { f2.style.width = pct(s.inputDb) + "%"; f2.classList.toggle("open", s.transmitting); }
+  const ln = $("#loopNote");
+  if (ln && s.loopback) ln.innerHTML = `Test en cours : tu t'entends avec <b>≈ ${fmtMs(s.loopbackMs)}</b> de latence (chaîne complète, réseau local compris).`;
+  const b = $("#budget");
+  if (b) b.innerHTML = budgetHtml();
+  const dn = $("#devNote");
+  if (dn) {
+    const a = ST.audio;
+    let n = [];
+    if (a.error) n.push(`<span class="warn">${esc(a.error)}</span>`);
+    if (a.capture) n.push(`Micro : ${esc(a.capture.deviceName)} — ${esc(a.capture.format)}, période ${a.capture.periodMs.toFixed(2)} ms.`);
+    if (a.render) n.push(`Sortie : ${esc(a.render.deviceName)} — ${esc(a.render.format)}, période ${a.render.periodMs.toFixed(2)} ms.`);
+    n.push("Les casques sans fil 2,4 GHz / Bluetooth ajoutent leur propre latence radio, non mesurable ici.");
+    dn.innerHTML = n.join("<br>");
+  }
+  const sb = $("#statsBox");
+  if (sb) {
+    if (!ST.peers.length) sb.innerHTML = `<div class="note">Aucun autre PC détecté sur le réseau.</div>`;
+    else sb.innerHTML = `<table class="stats"><tr><th>Utilisateur</th><th>Salon</th><th>Ping</th><th>Tampon</th><th>Latence</th><th>Codec</th><th>Pertes</th><th>Trous</th></tr>${ST.peers.map((p) =>
+      `<tr><td>${esc(p.name)}</td><td>${esc(p.channel || "—")}</td><td>${fmtMs(p.rtt)}</td><td>${fmtMs(p.bufferMs)}</td><td><b class="${latClass(p.latencyMs)}">${fmtMs(p.latencyMs)}</b></td><td>${esc(p.codec)}${p.ns ? " + IA" : ""}</td><td>${p.lost}</td><td>${p.underruns}</td></tr>`).join("")}</table>
+      <div class="note">« Latence » = émission de l'autre + réseau + tampon + ta sortie. « Trous » = moments où le tampon s'est vidé en pleine phrase (la marge s'adapte alors).</div>`;
+  }
+  const loopBtn = $("#sLoop");
+  if (loopBtn) loopBtn.textContent = s.loopback ? "Arrêter le test" : "Vérifions";
+}
+
+function bindSettings() {
+  const on = (id, ev, fn) => { const el = $(id); if (el) el.addEventListener(ev, fn); };
+  on("#sName", "change", (e) => { setS({ name: e.target.value }); });
+  $$("[data-color]").forEach((el) => el.addEventListener("click", () => { setS({ color: el.dataset.color }); renderSettings(); }));
+  on("#sIn", "change", (e) => setS({ inputDeviceId: e.target.value || null }));
+  on("#sOut", "change", (e) => setS({ outputDeviceId: e.target.value || null }));
+  on("#sGain", "input", (e) => ($("#lGain").textContent = e.target.value + " %"));
+  on("#sGain", "change", (e) => setS({ inputGain: e.target.value / 100 }));
+  on("#sVol", "input", (e) => ($("#lVol").textContent = e.target.value + " %"));
+  on("#sVol", "change", (e) => setS({ outputVolume: e.target.value / 100 }));
+  on("#sLoop", "click", () => send({ cmd: "loopback", value: !me().loopback }));
+  $$("[data-mode]").forEach((el) => el.addEventListener("click", () => { setS({ inputMode: el.dataset.mode }); renderSettings(); }));
+  on("#sThr", "input", (e) => { $("#lThr").textContent = e.target.value + " dB"; S.vadThresholdDb = +e.target.value; });
+  on("#sThr", "change", (e) => setS({ vadThresholdDb: +e.target.value }));
+  on("#sKey", "click", () => { recKey = true; renderSettings(); });
+  on("#sRel", "input", (e) => ($("#lRel").textContent = e.target.value + " ms"));
+  on("#sRel", "change", (e) => setS({ pttReleaseMs: +e.target.value }));
+  on("#sNs", "click", () => { setS({ noiseSuppression: !S.noiseSuppression }); renderSettings(); });
+  $$("[data-sw]").forEach((el) => el.addEventListener("click", () => { setS({ [el.dataset.sw]: !S[el.dataset.sw] }); renderSettings(); }));
+  $$("[data-preset]").forEach((el) => el.addEventListener("click", () => { setS({ ...PRESETS[el.dataset.preset].v }); renderSettings(); toast("Profil « " + PRESETS[el.dataset.preset].label + " » appliqué"); }));
+  on("#sCodec", "change", (e) => { setS({ codec: e.target.value }); renderSettings(); });
+  on("#sBitrate", "change", (e) => setS({ opusBitrate: +e.target.value }));
+  on("#sJit", "input", (e) => ($("#lJit").textContent = e.target.value + " ms"));
+  on("#sJit", "change", (e) => setS({ jitterBaseMs: +e.target.value }));
+}
+
+function keyName(e) {
+  if (e.key === " ") return "Espace";
+  if (e.key.length === 1) return e.key.toUpperCase();
+  const map = { Control: "Ctrl", Shift: "Maj", Alt: "Alt", CapsLock: "Verr. Maj", Tab: "Tab", Enter: "Entrée", Backspace: "Retour" };
+  return map[e.key] || e.key;
+}
+
+window.addEventListener("keydown", (e) => {
+  if (recKey) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.key === "Escape") { recKey = false; renderSettings(); return; }
+    recKey = false;
+    setS({ pttKey: e.keyCode, pttKeyName: keyName(e) });
+    renderSettings();
+    return;
+  }
+  if (e.key === "Escape") {
+    if (!$("#ctx").classList.contains("hidden")) return hideCtx();
+    if (!$("#dialog").classList.contains("hidden")) return closeDialog();
+    if (settingsOpen) return closeSettings();
+  }
+}, true);
+
+window.addEventListener("mousedown", (e) => {
+  if (!recKey) return;
+  const map = { 1: [0x04, "Clic molette"], 3: [0x05, "Souris 4"], 4: [0x06, "Souris 5"] };
+  if (map[e.button]) {
+    e.preventDefault();
+    recKey = false;
+    setS({ pttKey: map[e.button][0], pttKeyName: map[e.button][1] });
+    renderSettings();
+  }
+}, true);
+
+/* ---------------- Dialogue "créer un salon" ---------------- */
+function openNewChannel() {
+  const d = $("#dialog");
+  d.innerHTML = `<div class="modal"><div class="body"><h2>Créer un salon vocal</h2>
+    <label for="ncName">Nom du salon</label><input class="textin" id="ncName" maxlength="40" placeholder="Nouveau salon" style="background:var(--bg-rail)"></div>
+    <div class="foot"><button class="btn link" data-act="closeDialog">Annuler</button><button class="btn" data-act="createCh">Créer le salon</button></div></div>`;
+  d.classList.remove("hidden");
+  const inp = $("#ncName");
+  inp.focus();
+  inp.addEventListener("keydown", (e) => { if (e.key === "Enter") createChannel(); });
+}
+function createChannel() {
+  const v = ($("#ncName").value || "").trim();
+  if (v) send({ cmd: "createChannel", name: v });
+  closeDialog();
+}
+function closeDialog() { $("#dialog").classList.add("hidden"); }
+
+/* ---------------- Menu contextuel utilisateur ---------------- */
+function showCtx(id, x, y) {
+  const s = me();
+  const ctx = $("#ctx");
+  if (String(s.id) === String(id)) {
+    ctx.innerHTML = `<div class="ttl">${esc(s.name)}</div>
+      <div class="it" data-act="settings" data-tab="profile">Modifier le profil</div>
+      <div class="it" data-act="settings" data-tab="voice">Paramètres voix</div>`;
+  } else {
+    const p = ST.peers.find((q) => String(q.id) === String(id));
+    if (!p) return;
+    ctx.innerHTML = `<div class="ttl">${esc(p.name)}</div>
+      <div class="lbl">Volume de l'utilisateur — <span id="cVolL">${Math.round(p.volume * 100)} %</span></div>
+      <div class="range"><input type="range" id="cVol" min="0" max="200" step="5" value="${Math.round(p.volume * 100)}"></div>
+      <div class="sep"></div>
+      <div class="it" id="cMute">Rendre muet (pour moi) <span class="chk ${p.localMute ? "on" : ""}">${p.localMute ? "✓" : ""}</span></div>
+      <div class="sep"></div>
+      <div class="lbl">Ping ${fmtMs(p.rtt)} · latence ≈ ${fmtMs(p.latencyMs)}</div>`;
+    $("#cVol").addEventListener("input", (e) => { $("#cVolL").textContent = e.target.value + " %"; send({ cmd: "peerVolume", id: p.id, value: e.target.value / 100 }); });
+    $("#cMute").addEventListener("click", () => { send({ cmd: "peerMute", id: p.id, value: !p.localMute }); hideCtx(); });
+  }
+  ctx.classList.remove("hidden");
+  const w = ctx.offsetWidth, h = ctx.offsetHeight;
+  ctx.style.left = Math.min(x, innerWidth - w - 8) + "px";
+  ctx.style.top = Math.min(y, innerHeight - h - 8) + "px";
+}
+function hideCtx() { $("#ctx").classList.add("hidden"); }
+
+/* ---------------- Événements globaux ---------------- */
+document.addEventListener("click", (e) => {
+  if (!e.target.closest("#ctx")) hideCtx();
+  const t = e.target.closest("[data-act],[data-voice],[data-text],[data-voice-join],[data-tab-sel]");
+  if (!t) return;
+  if (t.dataset.tabSel) { settingsTab = t.dataset.tabSel; recKey = false; renderSettings(); return; }
+  if (t.dataset.text) { view = { type: "text", ch: "général" }; renderAll(); return; }
+  if (t.dataset.voice) {
+    const ch = t.dataset.voice;
+    view = { type: "voice", ch };
+    if (me().channel !== ch) send({ cmd: "join", channel: ch });
+    renderAll();
+    return;
+  }
+  if (t.dataset.voiceJoin) { send({ cmd: "join", channel: t.dataset.voiceJoin }); return; }
+  const s = me();
+  switch (t.dataset.act) {
+    case "mute": send({ cmd: "mute", value: !s.muted }); break;
+    case "deafen": send({ cmd: "deafen", value: !s.deafened }); break;
+    case "leave": send({ cmd: "leave" }); break;
+    case "settings": hideCtx(); openSettings(t.dataset.tab); break;
+    case "closeSettings": closeSettings(); break;
+    case "newch": openNewChannel(); break;
+    case "createCh": createChannel(); break;
+    case "closeDialog": closeDialog(); break;
+  }
+});
+
+document.addEventListener("contextmenu", (e) => {
+  const u = e.target.closest("[data-user]");
+  e.preventDefault();
+  if (u) showCtx(u.dataset.user, e.clientX, e.clientY);
+  else hideCtx();
+});
+
+/* ---------------- Messages de l'hôte ---------------- */
+function onState(state) {
+  const firstState = !ST;
+  ST = state;
+  if (firstState && ST.self.channel) view = { type: "voice", ch: ST.self.channel };
+  if (view.type === "voice" && !ST.channels.includes(view.ch)) view = { type: "text", ch: "général" };
+  const k = structKey();
+  if (k !== lastKey) { lastKey = k; renderAll(); }
+  else updateDynamic();
+}
+
+if (host) {
+  host.addEventListener("message", (ev) => {
+    let m;
+    try { m = JSON.parse(ev.data); } catch { return; }
+    switch (m.type) {
+      case "init":
+        S = m.settings; devices = m.devices; chat = m.chat || [];
+        lastKey = "";
+        onState(m.state);
+        if (m.state.audio.error) toast(m.state.audio.error, true);
+        if (m.openSettings) openSettings(m.openSettings);
+        break;
+      case "state": if (S) onState(m.state); break;
+      case "chat":
+        chat.push(m.message);
+        if (chat.length > 500) chat.shift();
+        if (view.type === "text") renderMessages();
+        else if (String(m.message.from) !== String(me().id)) toast(`${m.message.name} : ${m.message.text.slice(0, 80)}`);
+        break;
+      case "settings":
+        S = m.settings;
+        if (settingsOpen && !recKey) {
+          const focused = document.activeElement && document.activeElement.id;
+          if (focused !== "sName") renderSettings();
+        }
+        if (ST && ST.audio.error) toast(ST.audio.error, true);
+        break;
+      case "devices": devices = m.devices; if (settingsOpen && settingsTab === "voice") renderSettings(); break;
+      case "error": toast(m.message, true); break;
+    }
+  });
+  send({ cmd: "ready" });
+}

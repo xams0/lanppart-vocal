@@ -1,0 +1,53 @@
+LANPPART VOCAL — vocal LAN ultra basse latence
+==============================================
+
+Installation sur chaque PC
+--------------------------
+1. Copier ce dossier entier sur le PC (clé USB, partage réseau...).
+2. Lancer "autoriser-pare-feu.cmd" une fois (droits administrateur).
+   Le réseau de la LAN doit être en "Privé" dans Windows.
+3. Lancer LanppartVocal.exe. Rien à installer : ni .NET, ni compte, ni internet.
+
+Tous les PC du même réseau se découvrent automatiquement (port UDP 47800).
+Aucun serveur : le son va directement de PC à PC.
+
+Choisir son profil (Paramètres > Latence et réseau)
+---------------------------------------------------
+  Ultra       < 10 ms   Son brut, micro ET sortie en exclusif.
+                        Windows ne donne l'exclusif en sortie que si aucune
+                        autre appli ne joue de son sur ce casque (donc pas le jeu).
+                        À réserver à un 2e casque/sortie dédiée au vocal.
+  Compétitif  ~15 ms    Son brut, micro exclusif. Le son du jeu reste actif.
+                        RECOMMANDÉ en LAN filaire.
+  Qualité     ~25 ms    + réduction de bruit IA (RNNoise) : clavier, ventilos...
+  Wi-Fi       ~35 ms    Opus compressé + réduction de bruit + marge anti-coupures.
+
+Les valeurs sont « bouche → oreille » estimées en direct (budget détaillé dans
+les paramètres) et n'incluent pas la latence propre des casques sans fil
+(2,4 GHz / Bluetooth), qui s'ajoute.
+
+Conseils pour la latence la plus basse
+--------------------------------------
+- Câble Ethernet plutôt que Wi-Fi.
+- Casque filaire (USB ou jack) plutôt que sans fil.
+- Micro exclusif = les autres applis (Discord, OBS...) ne peuvent plus
+  utiliser ce micro tant que Lanppart Vocal tourne.
+- "Test du micro" (Voix et audio) : tu t'entends à travers toute la chaîne
+  avec la latence affichée.
+
+Fonctionnalités
+---------------
+Salons vocaux (création avec +), salon texte #général, muet / sourdine,
+push-to-talk global (fonctionne en jeu, boutons latéraux de souris acceptés),
+détection de voix avec seuil, volume et mute par personne (clic droit),
+ping et latence par personne, statistiques réseau.
+
+Confidentialité / mises à jour
+------------------------------
+L'appli n'a aucun mécanisme de mise à jour et ne contacte jamais internet.
+L'interface est affichée par le composant WebView2 de Windows, lancé avec les
+services réseau en arrière-plan désactivés. Ce composant est mis à jour par
+Windows lui-même, pas par l'appli.
+
+Réglages : %APPDATA%\LanppartVocal\settings.json
+Diagnostic audio : LanppartVocal.exe --selftest  (écrit selftest.txt)

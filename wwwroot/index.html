@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lanppart Vocal</title>
+<link rel="icon" href="img/lp3.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="app">
+  <nav class="rail" aria-label="Serveurs">
+    <div class="rail-item home" title="Lanppart Vocal"><img class="logo" src="img/lp3.png" alt="Lanppart 3"></div>
+    <div class="rail-sep"></div>
+    <div class="rail-item active" title="Réseau local"><span class="pill"></span><div class="server-icon">LAN</div></div>
+  </nav>
+
+  <aside class="sidebar">
+    <header class="server-header">
+      <img class="brand" src="img/lanppart3.png" alt="Lanppart 3">
+      <span class="lan-badge" title="Aucune connexion internet utilisée">LAN · hors ligne</span>
+    </header>
+    <div class="channels" id="channels"></div>
+    <div class="voice-panel hidden" id="voicePanel"></div>
+    <div class="user-panel" id="userPanel"></div>
+  </aside>
+
+  <main class="main">
+    <header class="main-header" id="mainHeader"></header>
+    <section class="main-body" id="mainBody"></section>
+  </main>
+
+  <aside class="members" id="members"></aside>
+</div>
+
+<div class="overlay hidden" id="settings"></div>
+<div class="overlay dim hidden" id="dialog"></div>
+<div class="ctx hidden" id="ctx"></div>
+<div class="toast hidden" id="toast"></div>
+
+<script src="app.js"></script>
+</body>
+</html>
