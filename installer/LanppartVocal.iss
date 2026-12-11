@@ -57,7 +57,8 @@ Type: filesandordirs; Name: "{app}\wwwroot"
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
+; Raccourci du Bureau : jamais recréé s'il existe déjà (il garderait sinon sa place par défaut au lieu de celle choisie par l'utilisateur).
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon; Check: DesktopIconMissing
 
 [Run]
 ; Autorise l'appli sur les réseaux privés (remplace autoriser-pare-feu.cmd).
@@ -70,6 +71,11 @@ Filename: "{app}\{#AppExe}"; Description: "Lancer {#AppName}"; Flags: postinstal
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""{#AppName}"""; Flags: runhidden; RunOnceId: "DelFirewall"
 
 [Code]
+function DesktopIconMissing: Boolean;
+begin
+  Result := not FileExists(ExpandConstant('{autodesktop}\{#AppName}.lnk'));
+end;
+
 function WebView2Installed: Boolean;
 var
   V: String;
