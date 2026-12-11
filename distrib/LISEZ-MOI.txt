@@ -16,7 +16,8 @@ Version portable (zip) :
 Dans les deux cas, le réseau de la LAN doit être en "Privé" dans Windows.
 
 Tous les PC du même réseau se découvrent automatiquement (port UDP 47800).
-Aucun serveur : le son va directement de PC à PC.
+Aucun serveur : le son va directement de PC à PC. L'historique des salons
+textuels passe aussi de PC à PC (TCP, port choisi automatiquement).
 
 Choisir son profil (Paramètres > Latence et réseau)
 ---------------------------------------------------
@@ -51,7 +52,15 @@ réserver le salon à son équipe (cadenas). Glisser-déposer un joueur sur un
 salon pour l'y déplacer. Au lancement, tout le monde arrive dans Général.
 Les changements de salons se propagent tout seuls à tous les PC (version 1.2
 minimum sur chaque PC).
-Salon texte #général, muet / sourdine,
+Salons textuels : #général pour tout le monde et un salon par équipe, visible
+seulement par ses membres. Texte et images (coller, glisser ou bouton image,
+10 Mo max). L'historique est enregistré sur chaque PC et se resynchronise tout
+seul quand quelqu'un revient : rien n'est perdu tant qu'un PC le garde.
+Paramètres > Salons textuels : vider le cache de ce PC.
+Notifications : bulle en bas à droite (sans voler le focus du jeu) et petit
+son quand quelqu'un rejoint ton salon vocal ou écrit dans un salon textuel où
+tu as déjà écrit. Tout se désactive dans Paramètres > Notifications.
+ muet / sourdine,
 push-to-talk global (fonctionne en jeu, boutons latéraux de souris acceptés),
 détection de voix avec seuil, volume et mute par personne (clic droit),
 ping et latence par personne, statistiques réseau.

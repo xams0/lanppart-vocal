@@ -10,8 +10,11 @@ const send = (o) => host && host.postMessage(JSON.stringify(o));
 let S = null;          // réglages
 let ST = null;         // état moteur
 let devices = { inputs: [], outputs: [] };
-let chat = [];
-let view = { type: "text", ch: "général" };
+let chats = {};          // salon textuel -> messages
+let unread = new Set();  // salons textuels avec des messages non lus
+let imgRev = {};         // image -> compteur (recharge après récupération)
+let chatStats = null;
+let view = { type: "text", ch: "general" };
 let settingsOpen = false, settingsTab = "voice";
 let recKey = false;
 let lastKey = "";
@@ -36,6 +39,7 @@ const I = {
   hang: '<svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M21.1 13.9c.6.6.6 1.5 0 2.1l-1.4 1.4c-.6.6-1.5.6-2.1 0l-2.1-2.1c-.4-.4-.5-1-.3-1.5l.5-1.3a12 12 0 0 0-7.4 0l.5 1.3c.2.5.1 1.1-.3 1.5l-2.1 2.1c-.6.6-1.5.6-2.1 0L2.9 16c-.6-.6-.6-1.5 0-2.1a12.9 12.9 0 0 1 18.2 0Z"/></svg>',
   hangSm: '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M21.1 13.9c.6.6.6 1.5 0 2.1l-1.4 1.4c-.6.6-1.5.6-2.1 0l-2.1-2.1c-.4-.4-.5-1-.3-1.5l.5-1.3a12 12 0 0 0-7.4 0l.5 1.3c.2.5.1 1.1-.3 1.5l-2.1 2.1c-.6.6-1.5.6-2.1 0L2.9 16c-.6-.6-.6-1.5 0-2.1a12.9 12.9 0 0 1 18.2 0Z"/></svg>',
   lock: '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path fill-rule="evenodd" d="M6 9V7.25a6 6 0 0 1 12 0V9h1a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-9c0-1.1.9-2 2-2h1Zm2-1.75V9h8V7.25a4 4 0 0 0-8 0Z" clip-rule="evenodd"/></svg>',
+  img: '<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path fill-rule="evenodd" d="M2 5a3 3 0 0 1 3-3h14a3 3 0 0 1 3 3v14a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3V5Zm13 4.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4Zm-7.3.37a1 1 0 0 1 1.6 0l4.08 5.44 1.5-1.8a1 1 0 0 1 1.54 0L20 18.4V19a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-.73l3.7-8.4Z" clip-rule="evenodd"/></svg>',
   plus: '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M13 5a1 1 0 1 0-2 0v6H5a1 1 0 1 0 0 2h6v6a1 1 0 1 0 2 0v-6h6a1 1 0 1 0 0-2h-6V5Z"/></svg>',
   signal: '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><rect x="3" y="15" width="4" height="6" rx="1"/><rect x="10" y="9" width="4" height="12" rx="1"/><rect x="17" y="3" width="4" height="18" rx="1"/></svg>',
   close: '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M17.3 18.7a1 1 0 0 0 1.4-1.4L13.42 12l5.3-5.3a1 1 0 0 0-1.42-1.4L12 10.58l-5.3-5.3a1 1 0 0 0-1.4 1.42L10.58 12l-5.3 5.3a1 1 0 1 0 1.42 1.4L12 13.42l5.3 5.3Z"/></svg>',
@@ -72,6 +76,20 @@ const chName = (id) => { const c = chById(id); return c ? c.name : String(id || 
 const teamOf = (id) => teams.find((t) => t.id === id) || null;
 const canJoin = (c) => !!c && (!c.lockTeam || c.lockTeam === (S && S.team));
 const userById = (id) => { const s = me(); return String(s.id) === String(id) ? s : ST.peers.find((p) => String(p.id) === String(id)); };
+function textChannels() {
+  const l = [{ id: "general", name: "général" }];
+  const t = S && teamOf(S.team);
+  if (t) l.push({ id: "team-" + t.id, name: t.name.toLowerCase(), team: t });
+  return l;
+}
+const textName = (id) => (textChannels().find((c) => c.id === id) || { name: id }).name;
+function addMessages(ch, list) {
+  const arr = chats[ch] || (chats[ch] = []);
+  const ids = new Set(arr.map((m) => m.id));
+  for (const m of list) if (!ids.has(m.id)) { arr.push(m); ids.add(m.id); }
+  arr.sort((a, b) => a.ts - b.ts);
+  if (arr.length > 3000) arr.splice(0, arr.length - 3000);
+}
 const tdot = (t) => (t ? `<span class="tdot" style="background:${t.color}" title="Équipe ${esc(t.name)}"></span>` : "");
 function teamPicker(sel, attr) {
   return `<div class="teams">${teams.map((t) => `<div class="team ${sel === t.id ? "on" : ""}" ${attr}="${t.id}"><span class="dot" style="${avStyle(t.color)}"></span>${esc(t.name)}</div>`).join("")}</div>`;
@@ -101,6 +119,10 @@ function structKey() {
 
 function renderAll() {
   if (!ST || !S) return;
+  if (view.type === "text" && !textChannels().some((c) => c.id === view.ch)) view = { type: "text", ch: "general" };
+  const vk = view.type === "text" ? view.ch : null;
+  if (vk) unread.delete(vk);
+  if (vk !== renderAll._v) { renderAll._v = vk; send({ cmd: "view", ch: vk }); }
   const comp = $("#composer");
   const draft = comp ? comp.value : null, hadFocus = comp && document.activeElement === comp;
   renderChannels();
@@ -116,7 +138,7 @@ function renderAll() {
 function renderChannels() {
   const s = me();
   let h = `<div class="cat"><span>Salons textuels</span></div>
-    <div class="ch ${view.type === "text" ? "selected" : ""}" data-text="général">${I.hash}<span class="name">général</span></div>
+    ${textChannels().map((c) => `<div class="ch ${view.type === "text" && view.ch === c.id ? "selected" : ""} ${unread.has(c.id) ? "unread" : ""}" data-text="${c.id}">${I.hash}${tdot(c.team)}<span class="name">${esc(c.name)}</span></div>`).join("")}
     <div class="cat"><span>Salons vocaux</span><button title="Créer un salon" data-act="newch">${I.plus}</button></div>`;
   for (const c of ST.channels) {
     const members = allIn(c.id);
@@ -161,18 +183,30 @@ function renderMain() {
   const header = $("#mainHeader");
   const body = $("#mainBody");
   if (view.type === "text") {
-    header.innerHTML = `<span class="muted">${I.hash}</span><span>général</span><span class="topic">Discussion du réseau local — les messages ne quittent jamais le LAN</span>`;
+    const name = textName(view.ch);
+    const topic = view.ch === "general" ? "Tout le réseau local" : "Réservé à ton équipe";
+    header.innerHTML = `<span class="muted">${I.hash}</span><span>${esc(name)}</span><span class="topic">${topic} — historique gardé sur chaque PC et resynchronisé automatiquement</span>`;
     body.innerHTML = `<div class="messages" id="messages"></div>
-      <div class="composer"><input id="composer" maxlength="2000" placeholder="Envoyer un message dans #général" autocomplete="off"></div>`;
+      <div class="composer"><button class="attach" id="attachBtn" title="Envoyer une image (ou colle / glisse-la ici)">${I.img}</button>
+      <input id="composer" maxlength="2000" placeholder="Envoyer un message dans #${esc(name)}" autocomplete="off">
+      <input type="file" id="fileIn" accept="image/png,image/jpeg,image/gif,image/webp" hidden></div>`;
+    renderMessages._first = true;
     renderMessages();
+    const ch = view.ch;
     $("#composer").addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey) {
         const v = e.target.value.trim();
-        if (v) send({ cmd: "chat", text: v });
+        if (v) send({ cmd: "chat", text: v, ch });
         e.target.value = "";
         e.preventDefault();
       }
     });
+    $("#composer").addEventListener("paste", (e) => {
+      const f = [...(e.clipboardData ? e.clipboardData.files : [])].find((x) => x.type.startsWith("image/"));
+      if (f) { e.preventDefault(); sendImageFile(f, ch); }
+    });
+    $("#attachBtn").addEventListener("click", () => $("#fileIn").click());
+    $("#fileIn").addEventListener("change", (e) => { if (e.target.files[0]) sendImageFile(e.target.files[0], ch); e.target.value = ""; });
     return;
   }
 
@@ -211,16 +245,23 @@ function renderMessages() {
   const box = $("#messages");
   if (!box) return;
   const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
-  let h = `<div class="welcome"><div class="big">${I.hash}</div><h1>Bienvenue dans #général</h1><p>Salon textuel du réseau local. Aucun serveur, aucun internet : les messages vont directement de PC à PC.</p></div>`;
+  const name = textName(view.ch);
+  const intro = view.ch === "general"
+    ? "Salon textuel de tout le réseau local. Aucun serveur, aucun internet : les messages vont directement de PC à PC."
+    : "Salon textuel de ton équipe : les autres équipes ne le voient pas.";
+  let h = `<div class="welcome"><div class="big">${I.hash}</div><h1>Bienvenue dans #${esc(name)}</h1><p>${intro} L'historique est enregistré sur chaque PC et se resynchronise tout seul quand quelqu'un revient.</p></div>`;
   let prev = null;
-  for (const m of chat) {
+  for (const m of chats[view.ch] || []) {
     const d = new Date(m.ts);
     const time = d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
     const cont = prev && prev.from === m.from && m.ts - prev.ts < 5 * 60 * 1000;
+    const day = new Date().toDateString() === d.toDateString() ? "Aujourd'hui" : d.toLocaleDateString("fr-FR", { day: "numeric", month: "short" });
+    const body = (m.text ? `<div class="text">${esc(m.text)}</div>` : "") +
+      (m.img ? `<div class="img-wrap"><img class="chat-img" src="https://img.lanppart.local/${esc(m.img)}?r=${imgRev[m.img] || 0}" loading="lazy" decoding="async" data-img="${esc(m.img)}" onerror="this.classList.add('missing')" alt=""></div>` : "");
     if (cont) {
-      h += `<div class="msg cont"><div class="gut">${time}</div><div class="text">${esc(m.text)}</div></div>`;
+      h += `<div class="msg cont"><div class="gut">${time}</div><div>${body}</div></div>`;
     } else {
-      h += `<div class="msg"><div class="gut">${av({ id: m.from, name: m.name, color: m.color }, 40)}</div><div><div class="head"><span class="author">${esc(m.name)}</span><span class="time">Aujourd'hui à ${time}</span></div><div class="text">${esc(m.text)}</div></div></div>`;
+      h += `<div class="msg"><div class="gut">${av({ id: m.from, name: m.name, color: m.color }, 40)}</div><div><div class="head"><span class="author">${esc(m.name)}</span><span class="time">${day} à ${time}</span></div>${body}</div></div>`;
     }
     prev = m;
   }
@@ -285,6 +326,7 @@ function setS(values) {
 function openSettings(tab) {
   settingsOpen = true;
   if (tab) settingsTab = tab;
+  if (settingsTab === "text") send({ cmd: "chatStats" });
   send({ cmd: "devices" });
   renderSettings();
   $("#settings").classList.remove("hidden");
@@ -297,7 +339,7 @@ function closeSettings() {
 }
 
 function renderSettings() {
-  const tabs = [["profile", "Mon profil"], ["voice", "Voix et audio"], ["latency", "Latence et réseau"], ["stats", "Statistiques"], ["updates", "Mises à jour"]];
+  const tabs = [["profile", "Mon profil"], ["voice", "Voix et audio"], ["latency", "Latence et réseau"], ["stats", "Statistiques"], ["text", "Salons textuels"], ["notif", "Notifications"], ["updates", "Mises à jour"]];
   const nav = `<div class="nav"><div class="nav-inner">
       <div class="cat">Paramètres utilisateur</div>
       ${tabs.slice(0, 1).map(([k, l]) => `<div class="item ${settingsTab === k ? "sel" : ""}" data-tab-sel="${k}">${l}</div>`).join("")}
@@ -310,6 +352,8 @@ function renderSettings() {
   else if (settingsTab === "voice") c = tabVoice();
   else if (settingsTab === "latency") c = tabLatency();
   else if (settingsTab === "updates") c = tabUpdates();
+  else if (settingsTab === "text") c = tabText();
+  else if (settingsTab === "notif") c = tabNotif();
   else c = tabStats();
   $("#settings").innerHTML = `${nav}<div class="content"><div class="content-inner">${c}</div>
     <div class="close"><button data-act="closeSettings" title="Fermer">${I.close}</button><small>ÉCHAP</small></div></div>`;
@@ -324,6 +368,33 @@ function tabProfile() {
     <div class="field"><h3>Équipe</h3>${teamPicker(S.team, "data-team")}<div class="note">Changer d'équipe remet ton avatar à la couleur de l'équipe.</div></div>
     <div class="field"><h3>Couleur de l'avatar</h3><div class="swatches">${colors.map((c) => `<div class="sw ${S.color === c ? "on" : ""}" style="background:${c}" data-color="${c}"></div>`).join("")}</div></div>
     <div class="field"><h3>Aperçu</h3><div style="display:flex;align-items:center;gap:12px">${av({ id: "pv", name: S.name, color: S.color }, 80)}<div style="font-size:20px;font-weight:600;color:var(--header)">${esc(S.name)}</div></div></div>`;
+}
+
+function tabText() {
+  const st = chatStats;
+  return `<h2>Salons textuels</h2>
+    <div class="field"><h3>Sur ce PC</h3>
+      <div style="font-size:16px;color:var(--header)">${st ? `${st.messages} message${st.messages > 1 ? "s" : ""} · ${st.images} image${st.images > 1 ? "s" : ""} (${st.imagesMb} Mo)` : "…"}</div>
+      <div class="note">Les messages et images de #général et du salon de ton équipe sont enregistrés sur chaque PC (3000 derniers messages par salon, images de 10 Mo maximum). Quand un joueur revient, son appli récupère auprès des autres ce qu'il a manqué. Tant qu'un PC garde son historique, rien n'est perdu, même si tout le monde éteint.</div></div>
+    <div class="hr"></div>
+    <div class="field"><button class="btn red" data-act="clearChat">Vider le cache des salons textuels</button>
+      <div class="note">Efface les messages et images de ce PC uniquement. Les anciens messages ne sont pas re-téléchargés depuis les autres PC.</div></div>`;
+}
+
+function tabNotif() {
+  return `<h2>Notifications</h2>
+    <div class="switch-row"><div class="txt"><div class="ttl">Bulle quand quelqu'un rejoint mon salon vocal</div>
+      <div class="note">Petite bulle en bas à droite, au-dessus des autres applis, seulement quand Lanppart Vocal n'est pas au premier plan.</div></div>
+      <button class="switch ${S.notifyJoin ? "on" : ""}" data-sw="notifyJoin"></button></div>
+    <div class="switch-row"><div class="txt"><div class="ttl">Bulle pour les messages</div>
+      <div class="note">Seulement dans les salons textuels où tu as déjà écrit.</div></div>
+      <button class="switch ${S.notifyChat ? "on" : ""}" data-sw="notifyChat"></button></div>
+    <div class="switch-row"><div class="txt"><div class="ttl">Sons</div>
+      <div class="note">Un son quand quelqu'un rejoint ton salon vocal, un autre pour un message. Joués dans ton casque avec la voix (aussi en sortie exclusive), coupés en mode sourdine.</div></div>
+      <button class="switch ${S.notifySounds ? "on" : ""}" data-sw="notifySounds"></button></div>
+    <div style="display:flex;gap:8px"><button class="btn grey" data-act="testJoin">Tester : arrivée</button><button class="btn grey" data-act="testText">Tester : message</button></div>
+    <div class="hr"></div>
+    <div class="note">Conçu pour ne rien coûter en jeu : la bulle est une fenêtre Windows classique, sans transparence ni animation, qui ne prend jamais le focus et disparaît au bout de 5 s. Les sons sont calculés une fois et mélangés dans le flux audio existant, sans latence ajoutée. Les bulles ne passent pas par-dessus un jeu en plein écran exclusif (limite de Windows) ; en plein écran fenêtré, elles apparaissent.</div>`;
 }
 
 function updStatusText() {
@@ -701,6 +772,34 @@ function placeCtx(x, y) {
 }
 function hideCtx() { $("#ctx").classList.add("hidden"); }
 
+/* ---------------- Images des salons textuels ---------------- */
+function sendImageFile(file, ch) {
+  if (!/^image\/(png|jpeg|gif|webp)$/.test(file.type)) return toast("Formats acceptés : PNG, JPEG, GIF, WebP.", true);
+  if (file.size > 10 * 1024 * 1024) return toast("Image trop lourde (10 Mo maximum).", true);
+  const r = new FileReader();
+  r.onload = () => send({ cmd: "image", ch, data: String(r.result).split(",")[1] || "" });
+  r.readAsDataURL(file);
+}
+function openLightbox(src) {
+  const d = $("#dialog");
+  d.innerHTML = `<img class="lightbox" src="${esc(src)}" data-act="closeLightbox" alt="">`;
+  d.classList.remove("hidden");
+  dialogOk = null;
+}
+// Glisser un fichier image dans un salon textuel ; ailleurs, on bloque l'ouverture du fichier.
+document.addEventListener("dragover", (e) => {
+  if (dragUser || !e.dataTransfer || ![...e.dataTransfer.types].includes("Files")) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = view.type === "text" ? "copy" : "none";
+});
+document.addEventListener("drop", (e) => {
+  if (dragUser || !e.dataTransfer || !e.dataTransfer.files.length) return;
+  e.preventDefault();
+  if (view.type !== "text") return;
+  const f = [...e.dataTransfer.files].find((x) => x.type.startsWith("image/"));
+  if (f) sendImageFile(f, view.ch);
+});
+
 /* ---------------- Gestion des salons (clic droit) ---------------- */
 function showChCtx(id, x, y) {
   const c = chById(id);
@@ -760,10 +859,12 @@ document.addEventListener("drop", (e) => {
 /* ---------------- Événements globaux ---------------- */
 document.addEventListener("click", (e) => {
   if (!e.target.closest("#ctx")) hideCtx();
+  const im = e.target.closest("img[data-img]");
+  if (im && !im.classList.contains("missing")) { openLightbox(im.src); return; }
   const t = e.target.closest("[data-act],[data-voice],[data-text],[data-voice-join],[data-tab-sel]");
   if (!t) return;
-  if (t.dataset.tabSel) { settingsTab = t.dataset.tabSel; recKey = false; renderSettings(); return; }
-  if (t.dataset.text) { view = { type: "text", ch: "général" }; renderAll(); return; }
+  if (t.dataset.tabSel) { settingsTab = t.dataset.tabSel; recKey = false; if (settingsTab === "text") send({ cmd: "chatStats" }); renderSettings(); return; }
+  if (t.dataset.text) { view = { type: "text", ch: t.dataset.text }; renderAll(); return; }
   if (t.dataset.voice) {
     const ch = t.dataset.voice;
     view = { type: "voice", ch };
@@ -781,6 +882,12 @@ document.addEventListener("click", (e) => {
     case "closeSettings": closeSettings(); break;
     case "newch": openNewChannel(); break;
     case "dialogOk": if (dialogOk) dialogOk(); break;
+    case "clearChat":
+      openDialog({ title: "Vider le cache des salons textuels", text: "Efface de <b>ce PC</b> tous les messages et images des salons textuels. Les autres PC gardent les leurs, mais ces anciens messages ne reviendront plus ici.", ok: "Vider le cache", okClass: "red", onOk: () => send({ cmd: "clearChat" }) });
+      break;
+    case "testJoin": send({ cmd: "testNotify", kind: "join" }); break;
+    case "testText": send({ cmd: "testNotify", kind: "text" }); break;
+    case "closeLightbox": closeDialog(); break;
     case "closeDialog": closeDialog(); break;
     case "updInstall": send({ cmd: "installUpdate" }); break;
     case "updPage": send({ cmd: "openUpdatePage" }); break;
@@ -815,7 +922,7 @@ if (host) {
     try { m = JSON.parse(ev.data); } catch { return; }
     switch (m.type) {
       case "init":
-        S = m.settings; devices = m.devices; chat = m.chat || [];
+        S = m.settings; devices = m.devices; chats = m.chats || {};
         version = m.version || "";
         teams = m.teams || [];
         lastKey = "";
@@ -825,15 +932,31 @@ if (host) {
           openWizard();
           // Diagnostic : --ui-settings=wizard2 ouvre directement l'étape 2.
           if (/^wizard[1-4]$/.test(m.openSettings || "")) { wz.step = +m.openSettings[6]; if (wz.step === 3) send({ cmd: "devices" }); renderWizard(); }
-        } else if (m.openSettings) openSettings(m.openSettings);
+        } else if (/^chan-/.test(m.openSettings || "")) { view = { type: "text", ch: m.openSettings.slice(5) }; renderAll(); } // diagnostic
+        else if (m.openSettings) openSettings(m.openSettings);
         break;
       case "state": if (S) onState(m.state); break;
       case "chat":
-        chat.push(m.message);
-        if (chat.length > 500) chat.shift();
-        if (view.type === "text") renderMessages();
-        else if (String(m.message.from) !== String(me().id)) toast(`${m.message.name} : ${m.message.text.slice(0, 80)}`);
+      case "chatBatch": {
+        const list = m.type === "chat" ? [m.message] : m.messages;
+        const ch = m.type === "chat" ? m.message.ch : m.ch;
+        addMessages(ch, list);
+        const fromOthers = list.filter((x) => String(x.from) !== String(me().id));
+        if (view.type === "text" && view.ch === ch) renderMessages();
+        else if (fromOthers.length) {
+          unread.add(ch);
+          renderChannels();
+          const x = fromOthers[fromOthers.length - 1];
+          toast(fromOthers.length > 1 ? `${fromOthers.length} nouveaux messages dans #${textName(ch)}` : `#${textName(ch)} — ${x.name} : ${(x.text || "📷 Image").slice(0, 80)}`);
+        }
         break;
+      }
+      case "chats": chats = m.chats || {}; renderAll(); break;
+      case "image":
+        imgRev[m.name] = (imgRev[m.name] || 0) + 1;
+        if (view.type === "text") renderMessages();
+        break;
+      case "chatStats": chatStats = m; if (settingsOpen && settingsTab === "text") renderSettings(); break;
       case "settings":
         S = m.settings;
         if (settingsOpen && !recKey) {

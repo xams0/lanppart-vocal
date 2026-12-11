@@ -156,8 +156,11 @@ svg { display: block; flex-shrink: 0; }
 .msg .author { font-weight: 600; color: var(--header); }
 .msg .time { font-size: 12px; color: var(--faint); }
 .msg .text { white-space: pre-wrap; word-wrap: break-word; color: var(--text); }
-.composer { padding: 0 16px 24px; }
+.composer { padding: 0 16px 24px; display: flex; align-items: center; position: relative; }
+.composer .attach { position: absolute; left: 28px; background: none; border: 0; color: var(--muted); cursor: pointer; display: flex; padding: 0; }
+.composer .attach:hover { color: var(--text); }
 .composer input {
+  padding-left: 52px !important;
   width: 100%; height: 44px; border-radius: var(--radius); border: 0; outline: 0; padding: 0 16px;
   background: var(--bg-input); color: var(--text);
 }
@@ -357,3 +360,13 @@ table.stats td { padding: 8px; border-bottom: 1px solid #383a40; font-variant-nu
 .modal.wz .team { background: var(--bg-rail); }
 .dlg-text { color: var(--text); margin: -4px 0 8px; line-height: 1.4; }
 .main-header .topic svg { vertical-align: -2px; }
+
+/* Salons textuels : non lus, images */
+.ch.unread { color: var(--header); font-weight: 600; }
+.ch.unread::before { content: ""; position: absolute; left: -8px; width: 8px; height: 8px; border-radius: 0 4px 4px 0; background: var(--header); }
+.ch { position: relative; }
+.img-wrap { margin-top: 4px; }
+.chat-img { max-width: min(400px, 100%); max-height: 300px; border-radius: 6px; cursor: zoom-in; display: block; }
+.chat-img.missing { display: none; }
+.img-wrap:has(.missing)::after { content: "Image en cours de récupération…"; display: inline-block; padding: 24px 32px; border-radius: 6px; background: var(--bg-side); color: var(--muted); font-size: 13px; }
+.lightbox { max-width: 92vw; max-height: 92vh; border-radius: 6px; cursor: zoom-out; }

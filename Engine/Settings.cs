@@ -57,6 +57,13 @@ public sealed class AppSettings
     /// <summary>Assistant de premier lancement terminé (pseudo, périphériques, profil de latence).</summary>
     public bool SetupDone { get; set; }
 
+    /// <summary>Bulle quand quelqu'un entre dans mon salon vocal.</summary>
+    public bool NotifyJoin { get; set; } = true;
+    /// <summary>Bulle pour un message dans un salon textuel où j'ai déjà écrit.</summary>
+    public bool NotifyChat { get; set; } = true;
+    /// <summary>Petits sons (arrivée dans le salon, message), joués dans le casque avec la voix.</summary>
+    public bool NotifySounds { get; set; } = true;
+
     [JsonIgnore] public string FilePath { get; private set; } = "";
 
     private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true };

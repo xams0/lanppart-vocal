@@ -23,7 +23,8 @@ public static class Proto
     public const byte TypeVoice = 1;
     public const byte TypePing = 2;
     public const byte TypePong = 3;
-    public const byte TypeChat = 4;
+    public const byte TypeChat = 4;   // 1.0 - 1.2 : #général uniquement
+    public const byte TypeChat2 = 5;  // 1.3+ : salon + image
 
     public const byte CodecPcm16 = 0;
     public const byte CodecOpus = 1;

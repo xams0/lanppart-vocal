@@ -80,6 +80,10 @@ public sealed class Beacon
     /// <summary>« move » : joueur à déplacer et salon de destination.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public uint Target { get; set; }
+    // 1.3+ : port TCP de synchronisation et empreinte de chaque salon textuel accessible.
+    public int Sp { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, string>? Chat { get; set; }
 }
 
 /// <summary>

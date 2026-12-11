@@ -20,6 +20,7 @@ public sealed class Peer
     public long AddressSeenTicks;
     public string? Channel;
     public string? Team;
+    public int SyncPort;
     public bool Muted, Deafened, Ns;
     public double TxMs;
     public string Codec = "";
@@ -30,7 +31,6 @@ public sealed class Peer
     public PeerStream Stream = null!;
 }
 
-public sealed record ChatMessage(string Id, uint From, string Name, string Color, string Text, long Ts);
 
 /// <summary>
 /// Cœur de l'app : capture → (réduction de bruit) → gate (VAD / push-to-talk) →
@@ -49,8 +49,14 @@ public sealed class VoiceEngine : IDisposable
     private WasapiRender? _render;
     private System.Threading.Timer? _timer;
     private readonly PeerStream _selfStream;
-    private readonly List<ChatMessage> _chat = new();
-    private readonly HashSet<string> _chatIds = new();
+    public ChatStore Chat { get; }
+    private SyncServer? _sync;
+    private readonly object _syncLock = new();
+    private readonly Dictionary<(uint, string), string> _syncedDigest = new();
+    private readonly Dictionary<(uint, string), long> _syncAttempt = new();
+    private readonly HashSet<string> _imgInFlight = new();
+    private readonly Dictionary<string, int> _imgAttempts = new();
+    private int _ticks;
 
     // État local
     public string? Channel { get; private set; }
@@ -62,6 +68,11 @@ public sealed class VoiceEngine : IDisposable
     public bool NoiseAvailable { get; }
 
     public event Action<ChatMessage>? ChatReceived;
+    /// <summary>Messages rattrapés auprès d'un autre PC (salon, messages).</summary>
+    public event Action<string, List<ChatMessage>>? ChatSynced;
+    public event Action<string>? ImageReady;
+    /// <summary>Un joueur vient d'entrer dans mon salon vocal (nom, couleur, nom du salon).</summary>
+    public event Action<string, string, string>? PeerJoinedMyChannel;
     /// <summary>Quelqu'un nous a déplacé (nom de l'auteur, nom du salon).</summary>
     public event Action<string, string>? Moved;
     private long _maxVersion;
@@ -85,18 +96,57 @@ public sealed class VoiceEngine : IDisposable
 
     private readonly float[] _mix = new float[16384];
 
+    // Sons de notification, mélangés dans la sortie (fonctionne aussi en sortie exclusive).
+    private volatile float[]? _cue;
+    private int _cuePos;
+    private static readonly float[] CueJoin = Tones((587.33, 0.085), (880.0, 0.13));
+    private static readonly float[] CueText = Tones((1174.66, 0.05), (1567.98, 0.09));
+
+    /// <summary>Notes courtes avec attaque douce et décroissance, mono 48 kHz.</summary>
+    private static float[] Tones(params (double Hz, double Sec)[] notes)
+    {
+        const int rate = 48000;
+        var list = new List<float>();
+        foreach (var (hz, sec) in notes)
+        {
+            int n = (int)(sec * rate);
+            for (int i = 0; i < n; i++)
+            {
+                double t = (double)i / rate;
+                double env = Math.Min(1, t / 0.004) * Math.Exp(-t * 18);
+                double s = Math.Sin(2 * Math.PI * hz * t) + 0.25 * Math.Sin(4 * Math.PI * hz * t);
+                list.Add((float)(0.16 * env * s));
+            }
+            list.AddRange(new float[rate / 100]); // 10 ms de silence entre les notes
+        }
+        return list.ToArray();
+    }
+
+    /// <summary>Joue « join » ou « text » dans le casque (sauf en sourdine).</summary>
+    public void PlayCue(string kind)
+    {
+        if (!Settings.NotifySounds || Settings.Deafened) return;
+        _cuePos = 0;
+        _cue = kind == "join" ? CueJoin : CueText;
+    }
+
     public VoiceEngine(AppSettings settings)
     {
         Settings = settings;
         _selfStream = new PeerStream(settings.JitterBaseMs);
         NoiseAvailable = NoiseSuppressor.IsAvailable();
         if (!NoiseAvailable) Settings.NoiseSuppression = false;
+        // settings.json -> chat\ ; settings.<profil>.json -> chat-<profil>\
+        var dir = Path.GetDirectoryName(Settings.FilePath)!;
+        var file = Path.GetFileNameWithoutExtension(Settings.FilePath);
+        Chat = new ChatStore(Path.Combine(dir, file == "settings" ? "chat" : "chat-" + file[9..]));
     }
 
     public void Start()
     {
         NativeMethods.timeBeginPeriod(1);
         _voice = new VoiceSocket(OnVoicePacket);
+        try { _sync = new SyncServer(HandleSync); } catch { _sync = null; }
         _discovery = new Discovery(Settings.DiscoveryPort, OnBeacon);
         StartAudio();
         // À chaque lancement on arrive dans « Général ».
@@ -296,6 +346,14 @@ public sealed class VoiceEngine : IDisposable
                     if (p.Channel == ch && !p.LocalMute) p.Stream.ReadAdd(output, p.Volume);
             }
             if (Loopback) _selfStream.ReadAdd(output, 1f);
+            var cue = _cue;
+            if (cue != null)
+            {
+                int n = Math.Min(output.Length, cue.Length - _cuePos);
+                for (int i = 0; i < n; i++) output[i] += cue[_cuePos + i];
+                _cuePos += n;
+                if (_cuePos >= cue.Length) Interlocked.CompareExchange(ref _cue, null, cue);
+            }
         }
         float vol = (float)Settings.OutputVolume;
         for (int i = 0; i < output.Length; i++)
@@ -349,11 +407,19 @@ public sealed class VoiceEngine : IDisposable
             }
 
             case Proto.TypeChat:
+            case Proto.TypeChat2:
             {
                 try
                 {
                     var msg = JsonSerializer.Deserialize<ChatMessage>(h.Payload);
-                    if (msg != null) AddChat(msg);
+                    if (msg == null) return;
+                    if (h.Type == Proto.TypeChat) msg = msg with { Ch = ChatStore.General, Img = null };
+                    if (msg.From != h.Sender || !ChatStore.CanAccess(msg.Ch, Settings.Team)) return;
+                    var sender = Find(h.Sender);
+                    if (msg.Ch != ChatStore.General && sender != null && sender.Team != Settings.Team) return;
+                    if (!Chat.Add(msg)) return;
+                    ChatReceived?.Invoke(msg);
+                    if (msg.Img != null && !Chat.HasImage(msg.Img)) FetchImage(msg.Img, SyncEndpoint(sender));
                 }
                 catch { }
                 return;
@@ -414,7 +480,18 @@ public sealed class VoiceEngine : IDisposable
 
             // Les 1.0 / 1.1 annoncent le nom du salon, les 1.2+ son identifiant.
             string? ch = b.Rooms != null ? b.Ch : b.Ch == null ? null : Settings.VoiceChannels.FirstOrDefault(c => !c.Deleted && c.Name == b.Ch)?.Id ?? "legacy:" + b.Ch;
-            if (p.Channel != ch) { p.Stream.Reset(); changed = true; }
+            if (p.Channel != ch)
+            {
+                p.Stream.Reset();
+                changed = true;
+                // Entrée dans mon salon (pas à la découverte d'un pair déjà présent au lancement).
+                if (p.LastSeenTicks != 0 && ch != null && ch == Channel)
+                {
+                    string who = b.Name, color = b.Color, chName = Settings.VoiceChannels.FirstOrDefault(c => c.Id == ch)?.Name ?? "";
+                    ThreadPool.QueueUserWorkItem(_ => PeerJoinedMyChannel?.Invoke(who, color, chName));
+                }
+            }
+            p.SyncPort = b.Sp;
             string? team = Teams.Get(b.Team)?.Id;
             if (p.Team != team) { p.Team = team; changed = true; }
             p.Name = b.Name; p.Color = b.Color; p.Channel = ch;
@@ -423,6 +500,7 @@ public sealed class VoiceEngine : IDisposable
 
             if (b.Rooms != null && MergeChannels(b.Rooms)) changed = true;
             if (changed) Publish();
+            if (b.Chat != null && b.Sp > 0) MaybeSync(p, b.Chat);
         }
         // Notre salon vient d'être supprimé par quelqu'un : retour dans Général.
         if (Channel != null && Live(Channel) == null) ThreadPool.QueueUserWorkItem(_ => Join(ChannelBook.GeneralId));
@@ -570,6 +648,10 @@ public sealed class VoiceEngine : IDisposable
             if (dead.Count > 0) Publish();
         }
         Announce();
+        // Toutes les 5 s : relance la récupération des images manquantes (12 essais max par image).
+        if (++_ticks % 5 == 0)
+            foreach (var ch in ChatStore.ChannelsFor(Settings.Team))
+                foreach (var img in Chat.MissingImages(ch).Take(5)) FetchImage(img, null);
         // Pings
         Span<byte> ping = stackalloc byte[Proto.HeaderSize + 8];
         foreach (var p in _snapshot)
@@ -596,7 +678,9 @@ public sealed class VoiceEngine : IDisposable
             Codec = Settings.Codec,
             Ns = Settings.NoiseSuppression,
             Team = Settings.Team,
-            Rooms = AllChannelsCopy()
+            Rooms = AllChannelsCopy(),
+            Sp = _sync?.Port ?? 0,
+            Chat = ChatStore.ChannelsFor(Settings.Team).ToDictionary(c => c, c => Chat.Digest(c))
         });
     }
 
@@ -648,35 +732,166 @@ public sealed class VoiceEngine : IDisposable
 
     public void SetLoopback(bool on) { _selfStream.Reset(); Loopback = on; }
 
-    public void SendChat(string text)
+    // ------------------------------------------------------------------ Salons textuels
+
+    /// <summary>Historique des salons textuels accessibles (#général + salon de mon équipe).</summary>
+    public Dictionary<string, List<ChatMessage>> ChatHistories() =>
+        ChatStore.ChannelsFor(Settings.Team).ToDictionary(c => c, c => Chat.History(c));
+
+    public string? SendChat(string text, string ch, string? img = null)
     {
-        text = text.Trim();
-        if (text.Length == 0) return;
+        text = (text ?? "").Trim();
         if (text.Length > 2000) text = text[..2000];
-        var msg = new ChatMessage(Guid.NewGuid().ToString("N"), Settings.UserId, Settings.Name, Settings.Color, text, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
-        AddChat(msg);
+        if (!ChatStore.CanAccess(ch, Settings.Team)) return "Ce salon textuel est réservé à une autre équipe.";
+        if (text.Length == 0 && img == null) return null;
+        var msg = new ChatMessage(Guid.NewGuid().ToString("N"), Settings.UserId, Settings.Name, Settings.Color, text,
+            DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), ch, img);
+        if (!Chat.Add(msg)) return "Message refusé.";
+        ChatReceived?.Invoke(msg);
+
+        // Envoi immédiat en UDP (2 fois) ; un message perdu ou trop long arrive par la synchronisation TCP.
         var json = JsonSerializer.SerializeToUtf8Bytes(msg);
-        if (json.Length > 1400) return;
-        var pkt = new byte[Proto.HeaderSize + json.Length];
-        Proto.WriteHeader(pkt, Proto.TypeChat, Settings.UserId, 0);
-        json.CopyTo(pkt, Proto.HeaderSize);
-        // Envoyé 2 fois pour fiabiliser l'UDP (dédoublonné à la réception).
-        for (int k = 0; k < 2; k++)
-            foreach (var p in _snapshot) _voice?.Send(pkt, p.Address);
-    }
-
-    private void AddChat(ChatMessage m)
-    {
-        lock (_chat)
+        byte[]? pkt = null, legacy = null;
+        if (json.Length <= 1400)
         {
-            if (!_chatIds.Add(m.Id)) return;
-            _chat.Add(m);
-            if (_chat.Count > 500) _chat.RemoveAt(0);
+            pkt = new byte[Proto.HeaderSize + json.Length];
+            Proto.WriteHeader(pkt, Proto.TypeChat2, Settings.UserId, 0);
+            json.CopyTo(pkt, Proto.HeaderSize);
+            if (ch == ChatStore.General && img == null) { legacy = (byte[])pkt.Clone(); legacy[3] = Proto.TypeChat; }
         }
-        ChatReceived?.Invoke(m);
+        for (int k = 0; k < 2; k++)
+            foreach (var p in _snapshot)
+            {
+                if (!ChatStore.CanAccess(ch, p.Team)) continue;
+                var data = p.SyncPort > 0 ? pkt : legacy; // les 1.0 - 1.2 ne connaissent que #général
+                if (data != null) _voice?.Send(data, p.Address);
+            }
+        return null;
     }
 
-    public List<ChatMessage> ChatHistory() { lock (_chat) return _chat.ToList(); }
+    public string? SendImage(byte[] data, string ch)
+    {
+        try { return SendChat("", ch, Chat.SaveImage(data)); }
+        catch (Exception ex) { return ex.Message; }
+    }
+
+    public void ClearChatCache()
+    {
+        Chat.Clear();
+        lock (_syncLock) { _syncedDigest.Clear(); _syncAttempt.Clear(); }
+        Announce();
+    }
+
+    private static IPEndPoint? SyncEndpoint(Peer? p) => p == null || p.SyncPort <= 0 ? null : new IPEndPoint(p.Endpoint.Address, p.SyncPort);
+
+    /// <summary>Si un pair a une empreinte différente pour un salon commun, on compare les listes de messages.</summary>
+    private void MaybeSync(Peer p, Dictionary<string, string> digests)
+    {
+        foreach (var (ch, dg) in digests.Take(4))
+        {
+            if (!ChatStore.IsChannel(ch) || !ChatStore.CanAccess(ch, Settings.Team) || !ChatStore.CanAccess(ch, p.Team)) continue;
+            var key = (p.Id, ch);
+            long now = Environment.TickCount64;
+            lock (_syncLock)
+            {
+                if (dg == Chat.Digest(ch)) { _syncedDigest[key] = dg; continue; }
+                // Déjà synchronisé avec cet état du pair (il garde des messages plus anciens que notre dernier vidage).
+                if (_syncedDigest.TryGetValue(key, out var done) && done == dg) continue;
+                if (_syncAttempt.TryGetValue(key, out var t) && now - t < 3000) continue;
+                _syncAttempt[key] = now;
+            }
+            var ep = SyncEndpoint(p);
+            if (ep != null) _ = Task.Run(() => SyncWith(p.Id, ep, ch, dg));
+        }
+    }
+
+    private async Task SyncWith(uint peerId, IPEndPoint ep, string ch, string digest)
+    {
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            using var tcp = await SyncServer.ConnectAsync(ep, cts.Token);
+            var s = tcp.GetStream();
+            await Frames.WriteJson(s, new SyncRequest { Op = "sync", Ch = ch, Team = Settings.Team, Since = Chat.SinceOf(ch), Ids = Chat.Ids(ch) }, cts.Token);
+            var rep = await Frames.ReadJson<SyncReply>(s, cts.Token);
+            if (rep == null || rep.Err != null) return;
+            var fresh = (rep.Msgs ?? new()).Where(m => m.Ch == ch && Chat.Add(m)).ToList();
+            var push = Chat.ByIds(ch, rep.Want ?? new(), rep.Since);
+            await Frames.WriteJson(s, new SyncRequest { Op = "push", Ch = ch, Msgs = push }, cts.Token);
+            lock (_syncLock) _syncedDigest[(peerId, ch)] = digest;
+            if (fresh.Count > 0) ChatSynced?.Invoke(ch, fresh);
+            foreach (var img in Chat.MissingImages(ch)) FetchImage(img, ep);
+        }
+        catch { }
+    }
+
+    /// <summary>Serveur TCP : un autre PC demande à comparer un salon, nous pousse des messages ou demande une image.</summary>
+    private async Task HandleSync(Stream s, IPAddress from, CancellationToken ct)
+    {
+        var req = await Frames.ReadJson<SyncRequest>(s, ct);
+        if (req == null) return;
+        if (req.Op == "sync")
+        {
+            var ch = req.Ch;
+            if (!ChatStore.IsChannel(ch) || !ChatStore.CanAccess(ch, Settings.Team) || !ChatStore.CanAccess(ch, req.Team))
+            {
+                await Frames.WriteJson(s, new SyncReply { Err = "refusé" }, ct);
+                return;
+            }
+            var ids = (req.Ids ?? new()).Take(ChatStore.MaxPerChannel * 2).ToList();
+            await Frames.WriteJson(s, new SyncReply { Msgs = Chat.Missing(ch!, ids, req.Since), Want = Chat.Wanted(ch!, ids), Since = Chat.SinceOf(ch!) }, ct);
+            var push = await Frames.ReadJson<SyncRequest>(s, ct);
+            var fresh = (push?.Msgs ?? new()).Where(m => m.Ch == ch && Chat.Add(m)).ToList();
+            if (fresh.Count > 0)
+            {
+                ChatSynced?.Invoke(ch!, fresh);
+                var peer = _snapshot.FirstOrDefault(p => p.Endpoint.Address.Equals(from));
+                foreach (var img in fresh.Where(m => m.Img != null).Select(m => m.Img!).Distinct())
+                    if (!Chat.HasImage(img)) FetchImage(img, SyncEndpoint(peer));
+            }
+        }
+        else if (req.Op == "img")
+        {
+            var name = req.Img;
+            bool ok = ChatStore.IsValidImageName(name) && Chat.HasImage(name!) && Chat.ImageVisibleTo(name!, req.Team);
+            await Frames.Write(s, ok ? await File.ReadAllBytesAsync(Chat.ImagePath(name!), ct) : Array.Empty<byte>(), ct);
+        }
+    }
+
+    /// <summary>Récupère une image manquante auprès du PC indiqué, sinon des autres.</summary>
+    private void FetchImage(string name, IPEndPoint? preferred)
+    {
+        lock (_imgInFlight)
+        {
+            if (_imgAttempts.TryGetValue(name, out var n) && n >= 12) return;
+            if (!_imgInFlight.Add(name)) return;
+            _imgAttempts[name] = n + 1;
+        }
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var candidates = new List<IPEndPoint>();
+                if (preferred != null) candidates.Add(preferred);
+                foreach (var p in _snapshot)
+                    if (SyncEndpoint(p) is { } ep && ChatStore.CanAccess(ChatStore.General, p.Team)) candidates.Add(ep);
+                foreach (var ep in candidates.Distinct().Take(6))
+                {
+                    try
+                    {
+                        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                        using var tcp = await SyncServer.ConnectAsync(ep, cts.Token);
+                        var s = tcp.GetStream();
+                        await Frames.WriteJson(s, new SyncRequest { Op = "img", Img = name, Team = Settings.Team }, cts.Token);
+                        var data = await Frames.Read(s, cts.Token);
+                        if (data != null && data.Length > 0 && Chat.StoreReceivedImage(name, data)) { ImageReady?.Invoke(name); return; }
+                    }
+                    catch { }
+                }
+            }
+            finally { lock (_imgInFlight) _imgInFlight.Remove(name); }
+        });
+    }
 
     /// <summary>Appliquer de nouveaux réglages ; redémarre l'audio si nécessaire.</summary>
     public void ApplySettings(Action<AppSettings> change)
@@ -757,6 +972,7 @@ public sealed class VoiceEngine : IDisposable
         StopAudio();
         _ns?.Dispose();
         _discovery?.Dispose();
+        _sync?.Dispose();
         _voice?.Dispose();
         NativeMethods.timeEndPeriod(1);
     }

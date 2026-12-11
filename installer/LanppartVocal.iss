@@ -58,7 +58,7 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopico
 [Run]
 ; Autorise l'appli sur les réseaux privés (remplace autoriser-pare-feu.cmd).
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""{#AppName}"""; Flags: runhidden waituntilterminated; StatusMsg: "Configuration du pare-feu…"
-Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""{#AppName}"" dir=in action=allow program=""{app}\{#AppExe}"" enable=yes profile=private,domain protocol=udp"; Flags: runhidden waituntilterminated; StatusMsg: "Configuration du pare-feu…"
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""{#AppName}"" dir=in action=allow program=""{app}\{#AppExe}"" enable=yes profile=private,domain"; Flags: runhidden waituntilterminated; StatusMsg: "Configuration du pare-feu…"
 ; Pas de skipifsilent : après une mise à jour automatique (/SILENT), l'appli se relance.
 Filename: "{app}\{#AppExe}"; Description: "Lancer {#AppName}"; Flags: postinstall nowait runasoriginaluser
 
