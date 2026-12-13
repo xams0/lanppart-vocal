@@ -11,7 +11,7 @@
     <AssemblyName>LanppartVocal</AssemblyName>
     <RootNamespace>LanppartVocal</RootNamespace>
     <Product>Lanppart Vocal</Product>
-    <Version>1.4.1</Version>
+    <Version>1.5.0</Version>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <ServerGarbageCollection>false</ServerGarbageCollection>
     <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>

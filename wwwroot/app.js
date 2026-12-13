@@ -26,6 +26,7 @@ let wz = null;         // assistant de premier lancement : { step, name, team, p
 let teams = [];        // [{ id, name, color }]
 let dragUser = null;   // id du joueur en cours de glisser-déposer
 let dialogOk = null;
+let closeHintQuit = null;
 
 /* ---------------- Icônes ---------------- */
 const I = {
@@ -364,7 +365,7 @@ function closeSettings() {
 }
 
 function renderSettings() {
-  const tabs = [["profile", "Mon profil"], ["voice", "Voix et audio"], ["latency", "Latence et réseau"], ["stats", "Statistiques"], ["text", "Salons textuels"], ["notif", "Notifications"], ["updates", "Mises à jour"]];
+  const tabs = [["profile", "Mon profil"], ["voice", "Voix et audio"], ["latency", "Latence et réseau"], ["stats", "Statistiques"], ["text", "Salons textuels"], ["notif", "Notifications"], ["window", "Fenêtre"], ["updates", "Mises à jour"]];
   const nav = `<div class="nav"><div class="nav-inner">
       <div class="cat">Paramètres utilisateur</div>
       ${tabs.slice(0, 1).map(([k, l]) => `<div class="item ${settingsTab === k ? "sel" : ""}" data-tab-sel="${k}">${l}</div>`).join("")}
@@ -379,6 +380,7 @@ function renderSettings() {
   else if (settingsTab === "updates") c = tabUpdates();
   else if (settingsTab === "text") c = tabText();
   else if (settingsTab === "notif") c = tabNotif();
+  else if (settingsTab === "window") c = tabWindow();
   else c = tabStats();
   $("#settings").innerHTML = `${nav}<div class="content"><div class="content-inner">${c}</div>
     <div class="close"><button data-act="closeSettings" title="Fermer">${I.close}</button><small>ÉCHAP</small></div></div>`;
@@ -421,6 +423,33 @@ function tabNotif() {
     <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn grey" data-act="testJoin">Tester : arrivée</button><button class="btn grey" data-act="testLeave">Tester : départ</button><button class="btn grey" data-act="testText">Tester : message</button><button class="btn grey" data-act="testAdmin">Tester : message admin</button></div>
     <div class="hr"></div>
     <div class="note">Conçu pour ne rien coûter en jeu : la bulle est une fenêtre Windows classique, sans transparence ni animation, qui ne prend jamais le focus et disparaît au bout de 5 s. Les sons sont chargés une fois au démarrage et mélangés dans le flux audio existant, sans latence ajoutée. Les bulles ne passent pas par-dessus un jeu en plein écran exclusif (limite de Windows) ; en plein écran fenêtré, elles apparaissent.</div>`;
+}
+
+function tabWindow() {
+  return `<h2>Fenêtre</h2>
+    <div class="switch-row"><div class="txt"><div class="ttl">La croix réduit Lanppart Vocal dans la barre des tâches</div>
+      <div class="note">Cliquer sur la croix (ou Alt+F4) ne coupe plus le vocal : la fenêtre passe en mode réduit et tout continue de tourner. Désactivé, la croix quitte l'appli comme avant.</div></div>
+      <button class="switch ${S.closeToTaskbar ? "on" : ""}" data-sw="closeToTaskbar"></button></div>
+    <div class="switch-row ${S.closeToTaskbar ? "" : "dis"}"><div class="txt"><div class="ttl">Prévenir avant de réduire</div>
+      <div class="note">Affiche un message quand la croix réduit la fenêtre au lieu de la fermer.</div></div>
+      <button class="switch ${S.closeHint ? "on" : ""}" data-sw="closeHint" ${S.closeToTaskbar ? "" : "disabled"}></button></div>
+    <div class="hr"></div>
+    <div class="field"><button class="btn red" data-act="quitApp">Quitter Lanppart Vocal</button>
+      <div class="note">Ferme vraiment l'appli et coupe le vocal. Tu peux aussi faire clic droit sur l'icône dans la barre des tâches → « Fermer la fenêtre » quand elle est réduite.</div></div>`;
+}
+
+/* Popup affiché quand la croix réduit au lieu de fermer. */
+function openCloseHint() {
+  const d = $("#dialog");
+  d.innerHTML = `<div class="modal"><div class="body"><h2>Lanppart Vocal reste ouvert</h2>
+    <p class="dlg-text">Lanppart Vocal va basculer en <b>mode réduit</b> dans la barre des tâches : le vocal continue de tourner.<br>Tu peux changer ce comportement dans <b>Paramètres → Fenêtre</b>.</p>
+    <label class="dlg-chk"><input type="checkbox" id="hintOff"> Ne plus afficher ce message</label></div>
+    <div class="foot"><button class="btn link" data-act="quitApp">Quitter quand même</button><div style="flex:1"></div><button class="btn" data-act="dialogOk" id="hintOk">Réduire</button></div></div>`;
+  d.classList.remove("hidden");
+  const remember = () => { if ($("#hintOff") && $("#hintOff").checked) setS({ closeHint: false }); };
+  dialogOk = () => { remember(); closeDialog(); send({ cmd: "minimize" }); };
+  closeHintQuit = () => { remember(); closeDialog(); send({ cmd: "quit" }); };
+  $("#hintOk").focus();
 }
 
 function updStatusText() {
@@ -848,7 +877,7 @@ function openDialog({ title, label, value = "", text, ok, okClass = "", onOk }) 
 function openNewChannel() {
   openDialog({ title: "Créer un salon vocal", label: "Nom du salon", ok: "Créer le salon", onOk: (v) => v && send({ cmd: "createChannel", name: v }) });
 }
-function closeDialog() { $("#dialog").classList.add("hidden"); dialogOk = null; }
+function closeDialog() { $("#dialog").classList.add("hidden"); dialogOk = null; closeHintQuit = null; }
 
 /* ---------------- Menu contextuel utilisateur ---------------- */
 function showCtx(id, x, y) {
@@ -1002,6 +1031,7 @@ document.addEventListener("click", (e) => {
     case "closeLightbox": closeDialog(); break;
     case "closeDialog": closeDialog(); break;
     case "restartNow": send({ cmd: "restartNow" }); break;
+    case "quitApp": if (closeHintQuit) closeHintQuit(); else send({ cmd: "quit" }); break;
     case "avatarImport": importAvatar(); break;
     case "updPage": send({ cmd: "openUpdatePage" }); break;
     case "updCheck": send({ cmd: "checkUpdate" }); break;
@@ -1088,6 +1118,7 @@ if (host) {
       case "error": toast(m.message, true); break;
       case "update": onUpdate(m); break;
       case "toast": toast(m.message); break;
+      case "closeHint": openCloseHint(); break;
     }
   });
   send({ cmd: "ready" });

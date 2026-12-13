@@ -9,6 +9,7 @@ Vocal LAN ultra basse latence pour les événements Lanppart 3, façon Discord, 
 - **Photos de profil** : 10 avatars par défaut livrés avec l'appli, ou import de sa photo avec recadrage (256 px, JPEG). Seul le nom de la photo voyage dans l'annonce UDP ; l'image est demandée une fois en TCP à son propriétaire et vérifiée par empreinte SHA-256. Avatars créés à partir des [Fluent Emoji](https://github.com/microsoft/fluentui-emoji) de Microsoft (MIT, voir `wwwroot/img/avatars/LICENCE.txt`).
 - **Salons textuels** : texte et images, historique enregistré sur chaque PC et resynchronisé entre PC.
 - **Notifications** : bulle sans vol de focus et sons (arrivée, départ, message, message d'un Admin) mélangés dans le flux audio, désactivables.
+- **Fenêtre** : la croix réduit l'appli dans la barre des tâches au lieu de couper le vocal (popup d'avertissement, réglable dans Paramètres > Fenêtre).
 - **Interface** : façon Discord, push-to-talk global, volume et mute par personne, ping et stats réseau.
 - Le vocal ne passe jamais par internet ; seules les mises à jour interrogent GitHub.
 

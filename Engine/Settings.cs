@@ -66,6 +66,11 @@ public sealed class AppSettings
     /// <summary>Petits sons (arrivée dans le salon, message), joués dans le casque avec la voix.</summary>
     public bool NotifySounds { get; set; } = true;
 
+    /// <summary>La croix réduit la fenêtre dans la barre des tâches au lieu de quitter (le vocal continue).</summary>
+    public bool CloseToTaskbar { get; set; } = true;
+    /// <summary>Prévenir (popup) quand la croix réduit au lieu de fermer.</summary>
+    public bool CloseHint { get; set; } = true;
+
     [JsonIgnore] public string FilePath { get; private set; } = "";
 
     private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true };

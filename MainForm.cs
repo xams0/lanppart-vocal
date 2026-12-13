@@ -28,6 +28,7 @@ public sealed class MainForm : Form
     private static readonly JsonSerializerOptions JsonOpts = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
     [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+    [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr hwnd);
 
     public MainForm(VoiceEngine engine, string profile)
     {
@@ -51,8 +52,29 @@ public sealed class MainForm : Form
         _engine.Moved += (who, ch) => { if (IsHandleCreated) BeginInvoke(() => Post(new { type = "toast", message = $"{who} t'a déplacé dans {ch}" })); };
         Load += async (_, _) => await InitWebAsync();
         _updateTimer.Tick += (_, _) => { if (_engine.Settings.CheckUpdates) _ = BackgroundUpdateAsync(false); };
-        FormClosing += (_, _) => _stateTimer.Stop();
+        FormClosing += OnClosing;
     }
+
+    private bool _quitting; // vraie fermeture demandée (Quitter, redémarrage pour MAJ)
+
+    /// <summary>
+    /// La croix (ou Alt+F4) réduit dans la barre des tâches au lieu de quitter, si le réglage est actif.
+    /// Fermer une fenêtre déjà réduite (clic droit sur la barre des tâches) quitte vraiment.
+    /// Arrêt de Windows, gestionnaire des tâches : jamais interceptés.
+    /// </summary>
+    private void OnClosing(object? sender, FormClosingEventArgs e)
+    {
+        if (!_quitting && e.CloseReason == CloseReason.UserClosing && _engine.Settings.CloseToTaskbar && !IsIconic(Handle))
+        {
+            e.Cancel = true;
+            if (_ready && _engine.Settings.CloseHint) Post(new { type = "closeHint" });
+            else WindowState = FormWindowState.Minimized;
+            return;
+        }
+        _stateTimer.Stop();
+    }
+
+    private void Quit() { _quitting = true; Close(); }
 
     private static readonly bool _startMinimized = Environment.GetCommandLineArgs().Contains("--minimized");
     protected override bool ShowWithoutActivation => _startMinimized;
@@ -166,7 +188,9 @@ public sealed class MainForm : Form
                     PostUpdateState();
                     break;
                 case "checkUpdate": _ = BackgroundUpdateAsync(true); break;
-                case "restartNow": RestartRequested = true; Close(); break;
+                case "restartNow": RestartRequested = true; Quit(); break;
+                case "quit": Quit(); break;
+                case "minimize": WindowState = FormWindowState.Minimized; break;
                 case "openUpdatePage": Updater.OpenPage(_update?.PageUrl ?? Updater.ReleasesUrl); break;
                 case "join": Report(_engine.Join(r.GetProperty("channel").GetString())); break;
                 case "leave": _engine.Join(null); break;
@@ -274,6 +298,8 @@ public sealed class MainForm : Form
                     case "notifyJoin": s.NotifyJoin = p.Value.GetBoolean(); break;
                     case "notifyChat": s.NotifyChat = p.Value.GetBoolean(); break;
                     case "notifySounds": s.NotifySounds = p.Value.GetBoolean(); break;
+                    case "closeToTaskbar": s.CloseToTaskbar = p.Value.GetBoolean(); break;
+                    case "closeHint": s.CloseHint = p.Value.GetBoolean(); break;
                     case "team": s.Team = Teams.Get(p.Value.GetString())?.Id ?? s.Team; break;
                 }
             }
