@@ -427,24 +427,24 @@ function tabNotif() {
 
 function tabWindow() {
   return `<h2>Fenêtre</h2>
-    <div class="switch-row"><div class="txt"><div class="ttl">La croix réduit Lanppart Vocal dans la barre des tâches</div>
-      <div class="note">Cliquer sur la croix (ou Alt+F4) ne coupe plus le vocal : la fenêtre passe en mode réduit et tout continue de tourner. Désactivé, la croix quitte l'appli comme avant.</div></div>
+    <div class="switch-row"><div class="txt"><div class="ttl">La croix range Lanppart Vocal dans les icônes cachées</div>
+      <div class="note">Comme Discord : cliquer sur la croix (ou Alt+F4) ferme la fenêtre et l'enlève de la barre des tâches, mais le vocal continue de tourner. L'appli reste accessible par son icône dans les icônes cachées (flèche ^ à côté de l'horloge) : clic pour la rouvrir, clic droit pour couper le micro ou quitter. Désactivé, la croix quitte l'appli.</div></div>
       <button class="switch ${S.closeToTaskbar ? "on" : ""}" data-sw="closeToTaskbar"></button></div>
-    <div class="switch-row ${S.closeToTaskbar ? "" : "dis"}"><div class="txt"><div class="ttl">Prévenir avant de réduire</div>
-      <div class="note">Affiche un message quand la croix réduit la fenêtre au lieu de la fermer.</div></div>
+    <div class="switch-row ${S.closeToTaskbar ? "" : "dis"}"><div class="txt"><div class="ttl">Prévenir quand la croix ne quitte pas</div>
+      <div class="note">Affiche un message quand la croix range l'appli dans les icônes cachées au lieu de la quitter.</div></div>
       <button class="switch ${S.closeHint ? "on" : ""}" data-sw="closeHint" ${S.closeToTaskbar ? "" : "disabled"}></button></div>
     <div class="hr"></div>
     <div class="field"><button class="btn red" data-act="quitApp">Quitter Lanppart Vocal</button>
-      <div class="note">Ferme vraiment l'appli et coupe le vocal. Tu peux aussi faire clic droit sur l'icône dans la barre des tâches → « Fermer la fenêtre » quand elle est réduite.</div></div>`;
+      <div class="note">Ferme vraiment l'appli et coupe le vocal. Tu peux aussi faire clic droit sur l'icône Lanppart Vocal dans les icônes cachées → « Quitter Lanppart Vocal ».</div></div>`;
 }
 
 /* Popup affiché quand la croix réduit au lieu de fermer. */
 function openCloseHint() {
   const d = $("#dialog");
   d.innerHTML = `<div class="modal"><div class="body"><h2>Lanppart Vocal reste ouvert</h2>
-    <p class="dlg-text">Lanppart Vocal va basculer en <b>mode réduit</b> dans la barre des tâches : le vocal continue de tourner.<br>Tu peux changer ce comportement dans <b>Paramètres → Fenêtre</b>.</p>
+    <p class="dlg-text">Lanppart Vocal va se ranger dans les <b>icônes cachées</b> (flèche ^ à côté de l'horloge) : le vocal continue de tourner.<br>Clic sur l'icône pour rouvrir, clic droit → <b>Quitter</b> pour fermer vraiment.<br>Tu peux changer ce comportement dans <b>Paramètres → Fenêtre</b>.</p>
     <label class="dlg-chk"><input type="checkbox" id="hintOff"> Ne plus afficher ce message</label></div>
-    <div class="foot"><button class="btn link" data-act="quitApp">Quitter quand même</button><div style="flex:1"></div><button class="btn" data-act="dialogOk" id="hintOk">Réduire</button></div></div>`;
+    <div class="foot"><button class="btn link" data-act="quitApp">Quitter quand même</button><div style="flex:1"></div><button class="btn" data-act="dialogOk" id="hintOk">OK</button></div></div>`;
   d.classList.remove("hidden");
   const remember = () => { if ($("#hintOff") && $("#hintOff").checked) setS({ closeHint: false }); };
   dialogOk = () => { remember(); closeDialog(); send({ cmd: "minimize" }); };

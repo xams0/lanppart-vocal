@@ -5,6 +5,8 @@ namespace LanppartVocal;
 
 internal static class Program
 {
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool AllowSetForegroundWindow(int processId);
+
     [STAThread]
     private static int Main(string[] args)
     {
@@ -17,6 +19,20 @@ internal static class Program
 
         if (args.Contains("--selftest")) return SelfTest();
 
+        // Une seule instance par profil : relancer l'appli (raccourci du Bureau…) ré-affiche la fenêtre
+        // cachée dans la zone de notification au lieu d'ouvrir un doublon (micro, ports réseau).
+        using var single = new Mutex(false, @"Local\LanppartVocal-" + profile);
+        bool owned;
+        try { owned = single.WaitOne(0); }
+        catch (AbandonedMutexException) { owned = true; } // instance précédente plantée
+        if (!owned)
+        {
+            // Ce processus a été lancé par un clic : il cède son droit de premier plan à l'instance existante.
+            AllowSetForegroundWindow(-1);
+            if (EventWaitHandle.TryOpenExisting(MainForm.ShowEventName(profile), out var show)) using (show) show.Set();
+            return 0;
+        }
+
         ApplicationConfiguration.Initialize();
         var settings = AppSettings.Load(profile);
         // Mise à jour automatique au lancement (avant d'ouvrir le micro), sans rien demander.
@@ -28,7 +44,9 @@ internal static class Program
             engine.Start();
             Application.Run(new MainForm(engine, profile));
         }
-        // « Redémarrer maintenant » : la nouvelle instance applique la version téléchargée.
+        // « Redémarrer maintenant » : la nouvelle instance applique la version téléchargée
+        // (le verrou d'instance unique est libéré avant, sinon elle se croirait en doublon).
+        single.ReleaseMutex();
         if (MainForm.RestartRequested) Updater.Restart(args);
         return 0;
     }

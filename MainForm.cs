@@ -53,25 +53,83 @@ public sealed class MainForm : Form
         Load += async (_, _) => await InitWebAsync();
         _updateTimer.Tick += (_, _) => { if (_engine.Settings.CheckUpdates) _ = BackgroundUpdateAsync(false); };
         FormClosing += OnClosing;
+        CreateTray();
+        Shown += (_, _) => { if (_startMinimized) HideToTray(); };
+        // Une 2e instance lancée (raccourci du Bureau…) demande à celle-ci de se montrer.
+        _showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName(profile));
+        var waiter = new Thread(() =>
+        {
+            try { while (_showEvent.WaitOne() && !_quitting) if (IsHandleCreated) BeginInvoke(ShowFromTray); }
+            catch { } // handle fermé à la sortie
+        }) { IsBackground = true, Name = "show-request" };
+        waiter.Start();
+    }
+
+    public static string ShowEventName(string profile) => @"Local\LanppartVocal-show-" + profile;
+    private readonly EventWaitHandle _showEvent;
+
+    // ---------- Zone de notification (icônes cachées, comme Discord) ----------
+
+    private NotifyIcon? _tray;
+    private ToolStripMenuItem? _trayMute, _trayDeafen;
+
+    private void CreateTray()
+    {
+        var menu = new ContextMenuStrip { ShowImageMargin = false };
+        var open = new ToolStripMenuItem("Ouvrir Lanppart Vocal", null, (_, _) => ShowFromTray()) { Font = new Font(menu.Font, FontStyle.Bold) };
+        _trayMute = new ToolStripMenuItem("Couper le micro", null, (_, _) => { _engine.SetMuted(!_engine.Settings.Muted); PushState(); });
+        _trayDeafen = new ToolStripMenuItem("Mode sourdine", null, (_, _) => { _engine.SetDeafened(!_engine.Settings.Deafened); PushState(); });
+        var quit = new ToolStripMenuItem("Quitter Lanppart Vocal", null, (_, _) => Quit());
+        menu.Items.AddRange(new ToolStripItem[] { open, new ToolStripSeparator(), _trayMute, _trayDeafen, new ToolStripSeparator(), quit });
+        menu.Opening += (_, _) => { _trayMute.Checked = _engine.Settings.Muted; _trayDeafen.Checked = _engine.Settings.Deafened; };
+        Icon? icon = null;
+        try { using var big = Icon.ExtractAssociatedIcon(Environment.ProcessPath!); if (big != null) icon = new Icon(big, SystemInformation.SmallIconSize); } catch { }
+        _tray = new NotifyIcon
+        {
+            Icon = icon ?? SystemIcons.Application,
+            Text = Text, // info-bulle au survol (63 caractères max)
+            ContextMenuStrip = menu,
+            Visible = true,
+        };
+        // Un clic gauche suffit à rouvrir (comme Discord) ; le clic droit ouvre le menu.
+        _tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ShowFromTray(); };
+    }
+
+    /// <summary>Cache la fenêtre : plus rien dans la barre des tâches, seule l'icône des icônes cachées reste.</summary>
+    private void HideToTray()
+    {
+        Hide();
+    }
+
+    private void ShowFromTray()
+    {
+        if (_quitting) return;
+        Show();
+        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+        Activate();
     }
 
     private bool _quitting; // vraie fermeture demandée (Quitter, redémarrage pour MAJ)
 
     /// <summary>
-    /// La croix (ou Alt+F4) réduit dans la barre des tâches au lieu de quitter, si le réglage est actif.
-    /// Fermer une fenêtre déjà réduite (clic droit sur la barre des tâches) quitte vraiment.
+    /// La croix (ou Alt+F4, ou « Fermer la fenêtre » dans la barre des tâches) cache l'appli dans les icônes cachées
+    /// au lieu de quitter, si le réglage est actif. On quitte par le menu de l'icône ou Paramètres → Fenêtre.
     /// Arrêt de Windows, gestionnaire des tâches : jamais interceptés.
     /// </summary>
     private void OnClosing(object? sender, FormClosingEventArgs e)
     {
-        if (!_quitting && e.CloseReason == CloseReason.UserClosing && _engine.Settings.CloseToTaskbar && !IsIconic(Handle))
+        if (!_quitting && e.CloseReason == CloseReason.UserClosing && _engine.Settings.CloseToTaskbar)
         {
             e.Cancel = true;
-            if (_ready && _engine.Settings.CloseHint) Post(new { type = "closeHint" });
-            else WindowState = FormWindowState.Minimized;
+            // Popup d'avertissement seulement si la fenêtre est visible (pas quand on la ferme réduite).
+            if (_ready && _engine.Settings.CloseHint && Visible && !IsIconic(Handle)) Post(new { type = "closeHint" });
+            else HideToTray();
             return;
         }
+        _quitting = true;
         _stateTimer.Stop();
+        if (_tray != null) { _tray.Visible = false; _tray.Dispose(); _tray = null; } // pas d'icône fantôme
+        try { _showEvent.Set(); } catch { } // libère le thread d'attente
     }
 
     private void Quit() { _quitting = true; Close(); }
@@ -126,8 +184,8 @@ public sealed class MainForm : Form
 
     private void PushState()
     {
-        // Appli réduite (le joueur est en jeu) : 1 rafraîchissement par seconde au lieu de 15.
-        if (WindowState == FormWindowState.Minimized)
+        // Appli réduite ou cachée (le joueur est en jeu) : 1 rafraîchissement par seconde au lieu de 15.
+        if (!Visible || WindowState == FormWindowState.Minimized)
         {
             if (Environment.TickCount64 - _lastMinimizedPush < 1000) return;
             _lastMinimizedPush = Environment.TickCount64;
@@ -190,7 +248,7 @@ public sealed class MainForm : Form
                 case "checkUpdate": _ = BackgroundUpdateAsync(true); break;
                 case "restartNow": RestartRequested = true; Quit(); break;
                 case "quit": Quit(); break;
-                case "minimize": WindowState = FormWindowState.Minimized; break;
+                case "minimize": HideToTray(); break; // « Réduire » du popup de la croix
                 case "openUpdatePage": Updater.OpenPage(_update?.PageUrl ?? Updater.ReleasesUrl); break;
                 case "join": Report(_engine.Join(r.GetProperty("channel").GetString())); break;
                 case "leave": _engine.Join(null); break;
@@ -309,7 +367,7 @@ public sealed class MainForm : Form
     // ---------- Notifications ----------
 
     /// <summary>L'appli est au premier plan (le joueur la regarde) ?</summary>
-    private bool AppActive => ActiveForm == this && WindowState != FormWindowState.Minimized;
+    private bool AppActive => Visible && ActiveForm == this && WindowState != FormWindowState.Minimized;
 
     private static string TextChannelName(string ch) =>
         ch == ChatStore.General ? "#général" : "#" + (Teams.Get(ch.StartsWith("team-") ? ch[5..] : null)?.Name.ToLowerInvariant() ?? ch);
@@ -411,7 +469,7 @@ public sealed class MainForm : Form
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { _stateTimer.Dispose(); _updateTimer.Dispose(); _web.Dispose(); }
+        if (disposing) { _stateTimer.Dispose(); _updateTimer.Dispose(); _web.Dispose(); _tray?.Dispose(); _showEvent.Dispose(); }
         base.Dispose(disposing);
     }
 }
